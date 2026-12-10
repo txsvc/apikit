@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -872,6 +873,115 @@ func TestMountHandlers_NoPermissions(t *testing.T) {
 	err = srv.MountHandlers(database)
 	if err != nil {
 		t.Fatalf("MountHandlers with no custom permissions failed: %v", err)
+	}
+}
+
+// runAKC runs the akc command tree, as a consuming project assembles it,
+// against a server, and returns what it printed and the command's error.
+func runAKC(t *testing.T, endpointURL, apiKey string, args ...string) (string, error) {
+	t.Helper()
+
+	root := apikit.RootCommand()
+	root.AddCommand(apikit.AdminCmd())
+	root.SilenceUsage = true
+	root.SilenceErrors = true
+
+	var stdout bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(io.Discard)
+	root.SetArgs(append(args, "--endpoint-url", endpointURL, "--api-key", apiKey))
+
+	err := root.Execute()
+	return stdout.String(), err
+}
+
+// TestServer_AdminCreatesLocalUserWithAKC runs the whole way from the command
+// line to the database on a server with no identity provider: an admin
+// creates a local user with akc, reads it back, and cannot promote it.
+func TestServer_AdminCreatesLocalUserWithAKC(t *testing.T) {
+	database, err := apikit.OpenDatabase(filepath.Join(t.TempDir(), "local.db"))
+	if err != nil {
+		t.Fatalf("OpenDatabase: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+
+	adminToken := "ak_admin_" + strings.Repeat("ef", 32)
+	if _, err := database.SqlDB.Exec(
+		`INSERT INTO admin_config (key, value) VALUES ('admin_token_hash', ?)`,
+		sha256Hex(adminToken),
+	); err != nil {
+		t.Fatalf("insert admin token hash: %v", err)
+	}
+
+	// No OAuth provider is configured.
+	srv := apikit.NewServer(buildTestConfig(0), nil)
+	if err := srv.MountHandlers(database); err != nil {
+		t.Fatalf("MountHandlers: %v", err)
+	}
+	ts := httptest.NewServer(srv.Echo())
+	defer ts.Close()
+
+	// The CLI keeps its configuration away from the user's own.
+	configHome := t.TempDir()
+	t.Setenv("HOME", configHome)
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+
+	// Create.
+	out, err := runAKC(t, ts.URL, adminToken,
+		"admin", "users", "create", "--username", "agent-1", "--email", "agent-1@example.com")
+	if err != nil {
+		t.Fatalf("users create: %v\nstdout: %s", err, out)
+	}
+	if code := apikit.CLIExitCode(err); code != 0 {
+		t.Errorf("users create: exit code = %d, want 0", code)
+	}
+	var created apikit.User
+	if err := json.Unmarshal([]byte(out), &created); err != nil {
+		t.Fatalf("users create printed no user: %v\nstdout: %s", err, out)
+	}
+	if created.ID == "" || created.Provider != "local" || created.ProviderID != created.ID {
+		t.Errorf("created user has id %q, provider %q, provider_id %q; want provider local and provider_id equal to id",
+			created.ID, created.Provider, created.ProviderID)
+	}
+
+	var rowProvider, rowProviderID, rowRole string
+	if err := database.SqlDB.QueryRow(
+		`SELECT provider, provider_id, role FROM users WHERE id = ?`, created.ID,
+	).Scan(&rowProvider, &rowProviderID, &rowRole); err != nil {
+		t.Fatalf("the created user is not in the database: %v", err)
+	}
+	if rowProvider != "local" || rowProviderID != created.ID || rowRole != "user" {
+		t.Errorf("row has provider %q, provider_id %q, role %q", rowProvider, rowProviderID, rowRole)
+	}
+
+	// Show.
+	out, err = runAKC(t, ts.URL, adminToken, "admin", "users", "show", "agent-1")
+	if err != nil {
+		t.Fatalf("users show: %v\nstdout: %s", err, out)
+	}
+	var shown apikit.User
+	if err := json.Unmarshal([]byte(out), &shown); err != nil {
+		t.Fatalf("users show printed no user: %v\nstdout: %s", err, out)
+	}
+	if shown != created {
+		t.Errorf("users show printed %+v, want the created user %+v", shown, created)
+	}
+
+	// Promote is refused.
+	out, err = runAKC(t, ts.URL, adminToken, "admin", "users", "promote", "agent-1")
+	if code := apikit.CLIExitCode(err); code != 1 {
+		t.Errorf("users promote: exit code = %d, want 1 (err: %v)", code, err)
+	}
+	if !strings.Contains(out, "local users cannot be admins") {
+		t.Errorf("users promote printed %q, want the message %q", out, "local users cannot be admins")
+	}
+	if err := database.SqlDB.QueryRow(
+		`SELECT role FROM users WHERE id = ?`, created.ID,
+	).Scan(&rowRole); err != nil {
+		t.Fatalf("read role: %v", err)
+	}
+	if rowRole != "user" {
+		t.Errorf("role after the refused promote = %q, want %q", rowRole, "user")
 	}
 }
 
