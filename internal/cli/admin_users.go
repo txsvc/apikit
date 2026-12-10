@@ -82,18 +82,25 @@ func newAdminUsersCmd() *cobra.Command {
 		},
 	}
 
-	// create subcommand — no positional args; four required flags.
+	// create subcommand — no positional args; --username and --email are
+	// required, --provider and --provider-id are given together or not at all.
 	createCmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a new user",
-		Args:  cobra.NoArgs,
+		Long: `Create a new user.
+
+With --provider and --provider-id the user carries that OAuth identity and
+logs in through that provider. With neither, the user is a local user: it has
+no OAuth identity, its provider is "local", it cannot log in through a
+provider and it cannot be promoted to admin.`,
+		Args: cobra.NoArgs,
 		Annotations: map[string]string{
 			"method": "POST",
 			"path":   "/users",
 			"auth":   "admin",
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Validate required flags in order: username, email, provider, provider-id.
+			// Validate required flags in order: username, email.
 			username, err := adminCheckRequiredFlag(cmd, "username")
 			if err != nil {
 				return err
@@ -102,13 +109,16 @@ func newAdminUsersCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			provider, err := adminCheckRequiredFlag(cmd, "provider")
-			if err != nil {
-				return err
+
+			// --provider and --provider-id come as a pair: with one of them
+			// given the other is required, with neither the user is local.
+			provider, _ := cmd.Flags().GetString("provider")
+			providerID, _ := cmd.Flags().GetString("provider-id")
+			if provider != "" && providerID == "" {
+				return adminHandleError(cmd, fmt.Errorf("missing required flag: --provider-id"))
 			}
-			providerID, err := adminCheckRequiredFlag(cmd, "provider-id")
-			if err != nil {
-				return err
+			if providerID != "" && provider == "" {
+				return adminHandleError(cmd, fmt.Errorf("missing required flag: --provider"))
 			}
 
 			raw := ClientFromContext(cmd.Context())
@@ -132,8 +142,8 @@ func newAdminUsersCmd() *cobra.Command {
 	}
 	createCmd.Flags().String("username", "", "Username for the new user")
 	createCmd.Flags().String("email", "", "Email address for the new user")
-	createCmd.Flags().String("provider", "", "OAuth provider name")
-	createCmd.Flags().String("provider-id", "", "Provider-specific user ID")
+	createCmd.Flags().String("provider", "", "OAuth provider name (optional; leave out with --provider-id to create a local user)")
+	createCmd.Flags().String("provider-id", "", "Provider-specific user ID (optional; required with --provider)")
 
 	// update subcommand — requires exactly one positional arg (user selector); --full-name flag.
 	updateCmd := &cobra.Command{

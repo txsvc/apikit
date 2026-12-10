@@ -28,6 +28,9 @@ func (c *Client) ListUsers(ctx context.Context, opts *ListUsersOptions) ([]*User
 }
 
 // CreateUser calls POST /users to create a new user (admin).
+// With req.Provider and req.ProviderID set the user carries that OAuth
+// identity. With both empty the server creates a local user: a user with no
+// OAuth identity, whose Provider is "local" and whose ProviderID is its ID.
 func (c *Client) CreateUser(ctx context.Context, req *CreateUserRequest) (*User, error) {
 	resp, err := doJSON[User](c, ctx, "POST", c.apiURL("/users"), req)
 	if err != nil {

@@ -200,9 +200,12 @@ func buildUsersRunner(c *CmdClient) *UsersRunner {
 			return c.DoRequest(ctx, "GET", "/users/"+id, nil)
 		},
 		CreateUser: func(ctx context.Context, username, email, provider, providerID string) (any, error) {
-			body := map[string]string{
-				"username": username, "email": email,
-				"provider": provider, "provider_id": providerID,
+			// Without a provider identity the two fields are left out, and
+			// the server creates a local user.
+			body := map[string]string{"username": username, "email": email}
+			if provider != "" || providerID != "" {
+				body["provider"] = provider
+				body["provider_id"] = providerID
 			}
 			return c.DoRequest(ctx, "POST", "/users", body)
 		},

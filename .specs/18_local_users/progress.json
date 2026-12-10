@@ -3,7 +3,7 @@
   "spec_id": "18",
   "spec_name": "local_users",
   "schema_version": 3,
-  "updated_at": "2026-12-10T21:17:16Z",
+  "updated_at": "2026-12-10T21:20:11Z",
   "tasks": [
     {
       "id": 1,
@@ -200,7 +200,96 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAdminUsersCreateLocalUser",
+              "failed": {
+                "at": "2026-12-10T21:18:30Z",
+                "tree": "c3915b48c87e889efd0cd74200a8cc90336dec43"
+              },
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            },
+            {
+              "test": "./internal/cli:TestUsersRunner_CreateUserRequestBody",
+              "failed": {
+                "at": "2026-12-10T21:18:30Z",
+                "tree": "c3915b48c87e889efd0cd74200a8cc90336dec43"
+              },
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "no_red": "a command naming one of the two flags was already refused with this envelope while both were required; the rewritten tests add the exit code and that nothing is sent",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAdminUsersCreateMissingProvider",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            },
+            {
+              "test": "./internal/cli:TestAdminUsersCreateMissingProviderID",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            },
+            {
+              "test": "./internal/cli:TestSMOKE3_AdminUsersCreateMissingProviderID",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "no_red": "unchanged behaviour: the command with all four flags, covered by the existing tests",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAdminUsersCreateCommand",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            },
+            {
+              "test": "./internal/cli:TestAdminUsersCreateAgentInterface",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.1",
+          "no_red": "the Go client already sends empty provider fields, which the server of task 1 reads as absent; the test confirms it against the real handlers and the client code does not change",
+          "tests": [
+            {
+              "test": ".:TestCreateUser_LocalUser",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
