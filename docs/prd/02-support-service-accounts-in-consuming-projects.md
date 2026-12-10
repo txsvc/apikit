@@ -7,7 +7,7 @@ Let a project built on apikit run without an identity provider and give non-huma
 ## Goals
 
 - With no OAuth provider configured, an admin holding only the admin token creates a user and a personal access token for it, and a request with that token is authenticated as that user.
-- `akc admin users create --username <name> --email <email>` creates a local user, and `akc admin tokens create <user> --name <n> --permissions <list>` prints a token for it once.
+- `akc admin users create --username <name> --email <email>` creates a local user, and `akc admin tokens create <user> --name <n> --permissions <list>` prints a token for it once. The same command for a user who has an OAuth identity is refused, and no token is created.
 - A handler of a consuming project refuses a personal access token that lacks a permission, and lets an API key and the admin token through, by calling one exported function of the root package, with the result apikit's own handlers give.
 - A CLI built on apikit's command tree reaches a server whose certificate is signed by a private CA when it is given that CA's certificate, and refuses to send a request when the CA file cannot be used.
 - A database created by the current version keeps every user, key and token when the new version starts on it.
@@ -19,6 +19,7 @@ Let a project built on apikit run without an identity provider and give non-huma
 - API keys for local users, and passwords. A local user acts only through personal access tokens an admin creates.
 - Attaching an OAuth identity to a local user later, or turning an OAuth user into a local one.
 - Local users with admin rights. A personal access token is never admin-level, and a local user has no other credential.
+- An admin creating a token for a user who has an OAuth identity. Such a user creates their own tokens, as today.
 - Other expiry choices for tokens. The choices stay 0, 30, 60 and 90 days.
 - A CA setting in the Go and Python SDK clients. The Go client already takes a caller's `http.Client` (`WithHTTPClient`).
 - Mutual TLS: the CLI presents no client certificate.
@@ -59,11 +60,11 @@ Failures:
 - A configuration with an OAuth provider named `local`: the server does not start, and the error names the reserved name.
 - A database of the current version: the new version starts on it, and every user, API key and token in it reads back as before.
 
-### Flow: Creating a personal access token for another user
+### Flow: Creating a personal access token for a local user
 
-An admin issues the credential a local user acts with; it works for any user.
+An admin issues the credential a local user acts with. It works only for local users: a user who has an OAuth identity creates their own tokens, as today.
 
-An admin sends `POST /users/:id/tokens` (new) with the body `POST /user/tokens` takes: `name`, `permissions` and optionally `expires`. The user is named as the other `/users/:id` endpoints name one. The server creates a token owned by that user and answers 201 with the full token object, the plaintext token included, which is not shown again. The admin may grant any permission in the registry, a consuming project's own included. The token then appears in `GET /users/:id/tokens`, and in the owner's `GET /user/tokens` when the owner asks with a credential that may list tokens. An admin revokes it as today.
+An admin sends `POST /users/:id/tokens` (new) with the body `POST /user/tokens` takes: `name`, `permissions` and optionally `expires`. The user is named as the other `/users/:id` endpoints name one, and must be a local user. The server creates a token owned by that user and answers 201 with the full token object, the plaintext token included, which is not shown again. The admin may grant any permission in the registry, a consuming project's own included. The token then appears in `GET /users/:id/tokens`, and in the owner's `GET /user/tokens` when the owner asks with a credential that may list tokens. An admin revokes it as today.
 
 A request authenticated with such a token is that user's request: `AuthInfo` carries the user's id, the credential type `pat`, the token's id and its permissions. It is never admin-level.
 
@@ -73,6 +74,7 @@ Failures:
 
 - A caller that is not admin, a personal access token among them: 403 `forbidden`, and no token is created.
 - A user that does not exist: 404, with the message the other `/users/:id` endpoints give.
+- A user that is not a local user (its `provider` is not `local`): 409 `tokens can be created only for local users`, and no token is created. The user is checked before the body, so this is the answer whatever the body holds.
 - A user that is blocked: 409 `user is blocked`, and no token is created.
 - `name` empty or longer than 255 characters, `permissions` empty, a permission not of the form `resource:action`, a permission that is not registered, an `expires` other than 0, 30, 60 or 90: 400 with the message `POST /user/tokens` gives for the same mistake.
 - In `akc`: `--name` or `--permissions` missing is exit code 2 naming the flag, and no request is sent; a refusal by the server is exit code 1 with the error envelope on stdout.
@@ -107,16 +109,17 @@ Failures:
 ## Design Decisions
 
 1. **What is a user an admin creates with no identity provider?** A local user: provider `local`, tokens only, no API key and no OAuth login. Why: The person's decision; it is meant for agents and service accounts.
-2. **Which permissions may an admin grant in a token for another user?** Any registered permission, with today's expiry choices; the token is shown once and is never admin-level. Why: The person's decision.
+2. **Which permissions may an admin grant in a token for a local user?** Any registered permission, with today's expiry choices; the token is shown once and is never admin-level. Why: The person's decision.
 3. **Does apikit serve HTTPS?** No; a consuming project puts TLS in front. Only the CLI's CA setting is added. Why: The person's decision.
 4. **How is a local user created?** By leaving `provider` and `provider_id` out of the existing `POST /users` and `akc admin users create`; no second endpoint or command. Why: It is the same resource, and existing callers that give both see no change.
 5. **What does a local user's `provider_id` hold?** The user's own id. Why: Every client reads the field as a non-empty string today, and it keeps the pair unique.
-6. **Can a local user be promoted to admin?** No: refused with 409. Why: It has no credential that could use admin rights, so the role would only mislead.
-7. **Is `local` a reserved provider name?** Yes: refused in a request and in the configuration. Why: A login as provider `local` must not be able to claim a local user.
-8. **Under which names are the permission checks exported?** The names they have in `internal/auth`, from the root package. Why: The documentation already describes them by these names, and the root package is where a consuming project finds `GetAuthInfo`.
-9. **Does the CA file replace the system's authorities or add to them?** It adds. Why: A CLI that talks to a private server still follows redirects and logs in through public sites.
-10. **Is the CA setting written by `login`?** Yes, when given. Why: `login` is where the other settings are stored, and a login that succeeded with a CA would be followed by commands that fail without it.
-11. **Do the SDK clients get a CA setting?** No. Why: The Go client already takes an `http.Client`; adding a second way would be the only thing this PRD does to the SDKs beyond the new endpoint.
+6. **For which users may an admin create a token?** Local users only. A user with an OAuth identity is refused with 409. Why: The person's decision. A token an admin creates for a person would let the admin token act as that person. That includes what a consuming project keeps from the admin token because it has no user behind it, such as owning resources or reading a user's own settings. A local user has no other way to get a credential; a person does.
+7. **Can a local user be promoted to admin?** No: refused with 409. Why: It has no credential that could use admin rights, so the role would only mislead.
+8. **Is `local` a reserved provider name?** Yes: refused in a request and in the configuration. Why: A login as provider `local` must not be able to claim a local user.
+9. **Under which names are the permission checks exported?** The names they have in `internal/auth`, from the root package. Why: The documentation already describes them by these names, and the root package is where a consuming project finds `GetAuthInfo`.
+10. **Does the CA file replace the system's authorities or add to them?** It adds. Why: A CLI that talks to a private server still follows redirects and logs in through public sites.
+11. **Is the CA setting written by `login`?** Yes, when given. Why: `login` is where the other settings are stored, and a login that succeeded with a CA would be followed by commands that fail without it.
+12. **Do the SDK clients get a CA setting?** No. Why: The Go client already takes an `http.Client`; adding a second way would be the only thing this PRD does to the SDKs beyond the new endpoint.
 
 ## Dependencies
 
