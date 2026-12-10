@@ -376,7 +376,10 @@ func (c *Client) CreateToken(ctx context.Context, req *CreateTokenRequest) (*PAT
     CreateToken calls POST /user/tokens to create a new personal access token.
 
 func (c *Client) CreateUser(ctx context.Context, req *CreateUserRequest) (*User, error)
-    CreateUser calls POST /users to create a new user (admin).
+    CreateUser calls POST /users to create a new user (admin). With req.Provider
+    and req.ProviderID set the user carries that OAuth identity. With both
+    empty the server creates a local user: a user with no OAuth identity,
+    whose Provider is "local" and whose ProviderID is its ID.
 
 func (c *Client) DeleteOrg(ctx context.Context, orgID string) error
     DeleteOrg calls DELETE /orgs/:id to delete an organization (admin).
@@ -544,7 +547,10 @@ type CreateUserRequest struct {
 	Provider   string `json:"provider"`
 	ProviderID string `json:"provider_id"`
 }
-    CreateUserRequest is the request body for creating a new user.
+    CreateUserRequest is the request body for creating a new user. Provider and
+    ProviderID are set together or left empty together; left empty, the server
+    creates a local user. The provider name "local" itself is reserved and
+    refused.
 
 type DB = db.DB
     DB is a type alias for the internal db type. Consumers can use *apikit.DB

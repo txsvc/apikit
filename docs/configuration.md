@@ -115,7 +115,7 @@ defines one OAuth provider. Zero or more providers may be configured.
 
 | Key | Type | TOML key | Required | Description |
 |-----|------|----------|----------|-------------|
-| Name | string | `name` | Yes | Provider identifier (e.g. `"github"`). Must be unique across all entries. Stored in the `users.provider` database column. |
+| Name | string | `name` | Yes | Provider identifier (e.g. `"github"`). Must be unique across all entries. Stored in the `users.provider` database column. The name `"local"` is reserved for users without an OAuth identity: a configuration that uses it does not load, and the server does not start. |
 | ClientID | string | `client_id` | Yes | OAuth application client ID. |
 | ClientSecret | string | `client_secret` | Yes | OAuth application client secret. |
 | AuthorizeURL | string | `authorize_url` | No | OAuth authorization endpoint URL. When empty, the provider implementation uses its built-in default (e.g. `https://github.com/login/oauth/authorize` for GitHub). |

@@ -578,26 +578,41 @@ akc admin users show <id>
 Create a new user.
 
 ```
-akc admin users create --username <name> --email <email> --provider <provider> --provider-id <id>
+akc admin users create --username <name> --email <email> [--provider <provider> --provider-id <id>]
 ```
 
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
 | `--username` | string | Yes | Username for the new user |
 | `--email` | string | Yes | Email address |
-| `--provider` | string | Yes | OAuth provider name (e.g., `github`) |
-| `--provider-id` | string | Yes | Provider-specific user ID |
+| `--provider` | string | No | OAuth provider name (e.g., `github`). Given together with `--provider-id`, or not at all |
+| `--provider-id` | string | No | Provider-specific user ID. Given together with `--provider`, or not at all |
 
 New users are created with `role=user` and `status=active`.
 
-**Example:**
+With `--provider` and `--provider-id` the user carries that OAuth identity.
+With neither, the user is a local user: it has no OAuth identity, its
+`provider` is `local` and its `provider_id` is its own `id`. A local user
+cannot log in through a provider and cannot be promoted to admin.
+
+With only one of the two flags the command sends nothing, prints the error
+envelope with `missing required flag: --provider` or
+`missing required flag: --provider-id`, and exits with code 2.
+
+**Examples:**
 
 ```
+# A user with an OAuth identity
 akc admin users create \
   --username jsmith \
   --email jsmith@example.com \
   --provider github \
   --provider-id 98765432
+
+# A local user
+akc admin users create \
+  --username agent-1 \
+  --email agent-1@example.com
 ```
 
 #### akc admin users update
@@ -615,7 +630,9 @@ akc admin users update <id> --full-name <name>
 #### akc admin users promote
 
 Grant admin role to a user. Idempotent -- promoting an existing admin
-returns success without modification.
+returns success without modification. A local user cannot be promoted: the
+server answers HTTP 409 with `local users cannot be admins` and the command
+exits with code 1.
 
 ```
 akc admin users promote <id>
@@ -945,6 +962,11 @@ akc admin users create \
   --email newuser@example.com \
   --provider github \
   --provider-id 11223344
+
+# Create a local user (no OAuth identity), e.g. a service account
+akc admin users create \
+  --username agent-1 \
+  --email agent-1@example.com
 
 # Promote a user to admin
 akc admin users promote 550e8400-e29b-41d4-a716-446655440000

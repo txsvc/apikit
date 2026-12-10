@@ -66,8 +66,8 @@ CREATE TABLE IF NOT EXISTS users (
 | `full_name` | TEXT | nullable | Only user-updatable field |
 | `role` | TEXT | NOT NULL DEFAULT 'user' | `admin` or `user` |
 | `status` | TEXT | NOT NULL DEFAULT 'active' | `active` or `blocked` |
-| `provider` | TEXT | NOT NULL | OAuth provider name (e.g. `github`) |
-| `provider_id` | TEXT | NOT NULL | Provider-side unique user ID |
+| `provider` | TEXT | NOT NULL | OAuth provider name (e.g. `github`), or `local` for a local user |
+| `provider_id` | TEXT | NOT NULL | Provider-side unique user ID; for a local user, the user's own `id` |
 | `created_at` | TEXT | NOT NULL | `TimeFormat` timestamp |
 | `updated_at` | TEXT | NOT NULL | `TimeFormat` timestamp |
 
