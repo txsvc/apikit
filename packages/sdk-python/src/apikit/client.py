@@ -349,10 +349,17 @@ class Client:
         *,
         username: str,
         email: str,
-        provider: str,
-        provider_id: str,
+        provider: str | None = None,
+        provider_id: str | None = None,
     ) -> User:
-        """POST /users - Create a new user (admin)."""
+        """POST /users - Create a new user (admin).
+
+        With ``provider`` and ``provider_id`` the user carries that OAuth
+        identity. Without them the request holds ``username`` and ``email``
+        alone and the server creates a local user: a user with no OAuth
+        identity, whose ``provider`` is ``"local"`` and whose
+        ``provider_id`` is its own id.
+        """
         from apikit.models import CreateUserRequest
 
         body = CreateUserRequest(

@@ -3,7 +3,7 @@
   "spec_id": "18",
   "spec_name": "local_users",
   "schema_version": 3,
-  "updated_at": "2026-12-10T21:20:11Z",
+  "updated_at": "2026-12-10T21:22:07Z",
   "tasks": [
     {
       "id": 1,
@@ -293,7 +293,53 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-4.2",
+          "no_red": "the covering test is pytest packages/sdk-python/tests/test_admin_endpoints.py::TestCreateUser::test_create_user_without_provider_creates_local_user, which this package's test commands cannot run (go test only); it was run by hand before the change and failed with TypeError: create_user() missing 2 required keyword-only arguments: 'provider' and 'provider_id'. The Go test named here checks the contract the Python client follows",
+          "tests": [
+            {
+              "test": "./api:TestOpenAPIPostUsers",
+              "failed": {
+                "at": "2026-12-10T21:21:03Z",
+                "tree": "d788343e5a2807686464539e918f34b039812875"
+              },
+              "passed": {
+                "at": "2026-12-10T21:22:07Z",
+                "tree": "2f26bdf79a88560490bc954a2f6e49d0da1af6a7"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "tests": [
+            {
+              "test": "./api:TestOpenAPIPostUsers",
+              "failed": {
+                "at": "2026-12-10T21:21:03Z",
+                "tree": "d788343e5a2807686464539e918f34b039812875"
+              },
+              "passed": {
+                "at": "2026-12-10T21:22:07Z",
+                "tree": "2f26bdf79a88560490bc954a2f6e49d0da1af6a7"
+              }
+            },
+            {
+              "test": "./api:TestOpenAPIPromoteUser",
+              "failed": {
+                "at": "2026-12-10T21:21:03Z",
+                "tree": "d788343e5a2807686464539e918f34b039812875"
+              },
+              "passed": {
+                "at": "2026-12-10T21:22:07Z",
+                "tree": "2f26bdf79a88560490bc954a2f6e49d0da1af6a7"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,
