@@ -192,6 +192,28 @@ client_secret = "csec2"
 	}
 }
 
+// TestConfig_OAuthProviderReservedName verifies that a provider cannot be
+// named "local", the provider of users without an OAuth identity: the
+// configuration does not load, so the server does not start.
+func TestConfig_OAuthProviderReservedName(t *testing.T) {
+	tomlContent := `
+[[oauth.providers]]
+name = "local"
+client_id = "cid"
+client_secret = "csec"
+`
+	cfg, err := loadWithTOML(t, tomlContent)
+	if cfg != nil {
+		t.Error("expected nil config for a provider named local")
+	}
+	if err == nil {
+		t.Fatal("expected non-nil error for a provider named local")
+	}
+	if !containsStr(err.Error(), `"local" is reserved`) {
+		t.Errorf("error message %q does not say that \"local\" is reserved", err.Error())
+	}
+}
+
 // ========================================================================
 // TS-06-17: Empty/absent [[oauth.providers]] is valid
 // (Requirement: 06-REQ-4.5)

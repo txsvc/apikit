@@ -264,14 +264,22 @@ func resolveWorkspacePath(wsPath string) string {
 	return "./data/workspaces"
 }
 
+// reservedProviderName is the provider of local users, the users an admin
+// creates without an OAuth identity. No OAuth provider may carry it: a login
+// through such a provider could claim a local user.
+const reservedProviderName = "local"
+
 // validateOAuthProviders validates the [[oauth.providers]] entries.
-// Returns an error if any entry is missing required fields or if
-// duplicate provider names are found.
+// Returns an error if any entry is missing required fields, carries the
+// reserved name "local", or if duplicate provider names are found.
 func validateOAuthProviders(providers []ProviderConfig) error {
 	seen := make(map[string]bool)
 	for i, p := range providers {
 		if p.Name == "" {
 			return fmt.Errorf("oauth.providers[%d]: name is required", i)
+		}
+		if p.Name == reservedProviderName {
+			return fmt.Errorf("oauth.providers[%d]: provider name %q is reserved", i, p.Name)
 		}
 		if p.ClientID == "" {
 			return fmt.Errorf("oauth.providers[%d] (%s): client_id is required", i, p.Name)

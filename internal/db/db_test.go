@@ -2314,3 +2314,96 @@ func TestSmoke_WithTx_Rollback(t *testing.T) {
 		t.Errorf("user 'u2' found after rollback; want 0 rows, got %d", count)
 	}
 }
+
+// dumpTable returns every row of a table as one string per row, in primary
+// key order, so that two dumps compare with ==.
+func dumpTable(t *testing.T, sqlDB *sql.DB, table, columns, orderBy string) string {
+	t.Helper()
+	rows, err := sqlDB.Query("SELECT " + columns + " FROM " + table + " ORDER BY " + orderBy)
+	if err != nil {
+		t.Fatalf("dump %s: %v", table, err)
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var row sql.NullString
+		if err := rows.Scan(&row); err != nil {
+			t.Fatalf("dump %s: %v", table, err)
+		}
+		out = append(out, row.String)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("dump %s: %v", table, err)
+	}
+	return strings.Join(out, "\n")
+}
+
+// dumpCredentialTables dumps users, api_keys and pats.
+func dumpCredentialTables(t *testing.T, sqlDB *sql.DB) string {
+	t.Helper()
+	return strings.Join([]string{
+		dumpTable(t, sqlDB, "users",
+			`id || '|' || username || '|' || email || '|' || COALESCE(full_name, 'NULL') || '|' || role || '|' || status || '|' || provider || '|' || provider_id || '|' || created_at || '|' || updated_at`,
+			"id"),
+		dumpTable(t, sqlDB, "api_keys",
+			`key_id || '|' || user_id || '|' || secret_hash || '|' || expires_days || '|' || COALESCE(expires_at, 'NULL') || '|' || COALESCE(revoked_at, 'NULL') || '|' || created_at`,
+			"key_id"),
+		dumpTable(t, sqlDB, "pats",
+			`token_id || '|' || user_id || '|' || name || '|' || secret_hash || '|' || permissions || '|' || expires_days || '|' || COALESCE(expires_at, 'NULL') || '|' || COALESCE(revoked_at, 'NULL') || '|' || created_at`,
+			"token_id"),
+	}, "\n--\n")
+}
+
+// TestOpen_ExistingDatabaseKeepsUsersAndCredentials verifies that opening a
+// database file that already holds a user with an OAuth identity, an API key
+// and a personal access token changes none of those rows, and that the opened
+// database takes a user whose provider is "local".
+func TestOpen_ExistingDatabaseKeepsUsersAndCredentials(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "existing.db")
+
+	// Build the file as an earlier run of the server left it: the schema's
+	// own statements, then rows.
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open raw database: %v", err)
+	}
+	for _, stmt := range schemaStatements {
+		if _, err := raw.Exec(stmt); err != nil {
+			t.Fatalf("create schema: %v", err)
+		}
+	}
+	for _, stmt := range []string{
+		`INSERT INTO users (id, username, email, full_name, role, status, provider, provider_id, created_at, updated_at)
+		 VALUES ('u-1', 'alice', 'alice@example.com', NULL, 'admin', 'active', 'github', '4711', '2024-01-01T00:00:00Z', '2024-02-01T00:00:00Z')`,
+		`INSERT INTO api_keys (key_id, user_id, secret_hash, expires_days, expires_at, revoked_at, created_at)
+		 VALUES ('k-1', 'u-1', 'hash-k', 30, '2024-03-01T00:00:00Z', NULL, '2024-02-01T00:00:00Z')`,
+		`INSERT INTO pats (token_id, user_id, name, secret_hash, permissions, expires_days, expires_at, revoked_at, created_at)
+		 VALUES ('t-1', 'u-1', 'ci', 'hash-t', '["users:read"]', 0, NULL, NULL, '2024-02-01T00:00:00Z')`,
+	} {
+		if _, err := raw.Exec(stmt); err != nil {
+			t.Fatalf("fill database: %v", err)
+		}
+	}
+	before := dumpCredentialTables(t, raw)
+	if err := raw.Close(); err != nil {
+		t.Fatalf("close raw database: %v", err)
+	}
+
+	database, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open of an existing database: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+
+	if after := dumpCredentialTables(t, database.SqlDB); after != before {
+		t.Errorf("rows changed on Open:\n before:\n%s\n after:\n%s", before, after)
+	}
+
+	_, err = database.SqlDB.Exec(
+		`INSERT INTO users (id, username, email, provider, provider_id, created_at, updated_at)
+		 VALUES ('u-2', 'agent-1', 'agent-1@example.com', 'local', 'u-2', '2024-04-01T00:00:00Z', '2024-04-01T00:00:00Z')`)
+	if err != nil {
+		t.Errorf("insert of a local user: %v", err)
+	}
+}

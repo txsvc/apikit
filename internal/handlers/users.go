@@ -582,8 +582,10 @@ func (h *userHandlers) deleteUser(c echo.Context) error {
 }
 
 // promoteUser handles POST /users/:id/promote — sets user role to admin.
-// Requires admin access. Idempotent: if the user already has role='admin',
-// returns 200 with the existing user object without modifying the database.
+// Requires admin access. A local user is refused with HTTP 409 and nothing is
+// written: a local user is never an admin. Idempotent: if the user already
+// has role='admin', returns 200 with the existing user object without
+// modifying the database.
 func (h *userHandlers) promoteUser(c echo.Context) error {
 	// Auth check: admin only (07-REQ-6.4, 07-PROP-5).
 	if err := auth.RequireAdmin(c); err != nil {
@@ -612,6 +614,12 @@ func (h *userHandlers) promoteUser(c echo.Context) error {
 			return apiutil.WriteAPIError(c, http.StatusNotFound, "user not found")
 		}
 		return apiutil.WriteAPIError(c, http.StatusInternalServerError, "internal server error")
+	}
+
+	// A local user is never an admin. Checked before the idempotent answer,
+	// so that the refusal does not depend on the role the row holds.
+	if user.Provider == localProvider {
+		return apiutil.WriteAPIError(c, http.StatusConflict, "local users cannot be admins")
 	}
 
 	// Idempotent: already admin → return unchanged (07-REQ-6.2).

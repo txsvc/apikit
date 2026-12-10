@@ -1851,3 +1851,125 @@ func TestIntegration_CallbackNonConflictDBErrorReturns500(t *testing.T) {
 		t.Errorf("error.message = %q, want %q", resp.Error.Message, "internal server error")
 	}
 }
+
+// insertLocalUser inserts a user with no OAuth identity: provider "local"
+// and provider_id equal to its own id.
+func insertLocalUser(t *testing.T, database *db.DB, id, username, email string) {
+	t.Helper()
+	now := db.FormatTime(time.Now().UTC())
+	_, err := database.SqlDB.Exec(
+		`INSERT INTO users (id, username, email, full_name, role, status, provider, provider_id, created_at, updated_at)
+		 VALUES (?, ?, ?, '', 'user', 'active', 'local', ?, ?, ?)`,
+		id, username, email, id, now, now,
+	)
+	if err != nil {
+		t.Fatalf("insert local user: %v", err)
+	}
+}
+
+// localUserRow returns every column of a user as one comparable string.
+func localUserRow(t *testing.T, database *db.DB, id string) string {
+	t.Helper()
+	var row string
+	err := database.SqlDB.QueryRow(
+		`SELECT id || '|' || username || '|' || email || '|' || COALESCE(full_name, '') || '|' || role || '|' ||
+		        status || '|' || provider || '|' || provider_id || '|' || created_at || '|' || updated_at
+		 FROM users WHERE id = ?`, id,
+	).Scan(&row)
+	if err != nil {
+		t.Fatalf("read local user: %v", err)
+	}
+	return row
+}
+
+// countRows returns the number of rows of a table.
+func countRows(t *testing.T, database *db.DB, table string) int {
+	t.Helper()
+	var n int
+	if err := database.SqlDB.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil {
+		t.Fatalf("count %s: %v", table, err)
+	}
+	return n
+}
+
+// TestIntegration_CallbackEmailOfLocalUserRefused verifies that a login whose
+// provider reports the email of a local user neither gets an API key nor
+// changes the local user.
+func TestIntegration_CallbackEmailOfLocalUserRefused(t *testing.T) {
+	database := openTestDB(t)
+	insertLocalUser(t, database, "local-uuid-1", "agent-1", "agent@example.com")
+	before := localUserRow(t, database, "local-uuid-1")
+
+	p := &testProvider{
+		name: "github",
+		exchangeFn: func(_ context.Context, _, _ string) (string, error) {
+			return "token", nil
+		},
+		userInfoFn: func(_ context.Context, _ string) (*oauth.UserInfo, error) {
+			return &oauth.UserInfo{
+				Username:   "someone",
+				Email:      "agent@example.com",
+				ProviderID: "gh-777",
+			}, nil
+		},
+	}
+	e := setupIntegrationEcho(t, []oauth.Provider{p}, database, "")
+
+	rec := postCallbackJSON(e, `{"provider":"github","code":"abc","redirect_uri":"http://localhost:9000/cb"}`)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusConflict, rec.Body.String())
+	}
+	if resp := parseIntegrationError(t, rec.Body.String()); resp.Error.Message != "user already exists" {
+		t.Errorf("error.message = %q, want %q", resp.Error.Message, "user already exists")
+	}
+	if n := countRows(t, database, "api_keys"); n != 0 {
+		t.Errorf("api_keys rows = %d, want 0", n)
+	}
+	if n := countRows(t, database, "users"); n != 1 {
+		t.Errorf("users rows = %d, want 1", n)
+	}
+	if after := localUserRow(t, database, "local-uuid-1"); after != before {
+		t.Errorf("local user changed:\n before %s\n after  %s", before, after)
+	}
+}
+
+// TestIntegration_CallbackProviderLocalRefused verifies that nobody can log in
+// as the provider "local", so no login can claim a local user.
+func TestIntegration_CallbackProviderLocalRefused(t *testing.T) {
+	database := openTestDB(t)
+	insertLocalUser(t, database, "local-uuid-1", "agent-1", "agent@example.com")
+	before := localUserRow(t, database, "local-uuid-1")
+
+	called := false
+	p := &testProvider{
+		name: "github",
+		exchangeFn: func(_ context.Context, _, _ string) (string, error) {
+			called = true
+			return "token", nil
+		},
+		userInfoFn: func(_ context.Context, _ string) (*oauth.UserInfo, error) {
+			called = true
+			return &oauth.UserInfo{Username: "agent-1", Email: "agent@example.com", ProviderID: "local-uuid-1"}, nil
+		},
+	}
+	e := setupIntegrationEcho(t, []oauth.Provider{p}, database, "")
+
+	rec := postCallbackJSON(e, `{"provider":"local","code":"c","redirect_uri":"http://localhost:9000/cb"}`)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+	}
+	if resp := parseIntegrationError(t, rec.Body.String()); resp.Error.Message != "unknown provider: local" {
+		t.Errorf("error.message = %q, want %q", resp.Error.Message, "unknown provider: local")
+	}
+	if called {
+		t.Error("a provider was called for a login as provider local")
+	}
+	if n := countRows(t, database, "api_keys"); n != 0 {
+		t.Errorf("api_keys rows = %d, want 0", n)
+	}
+	if after := localUserRow(t, database, "local-uuid-1"); after != before {
+		t.Errorf("local user changed:\n before %s\n after  %s", before, after)
+	}
+}

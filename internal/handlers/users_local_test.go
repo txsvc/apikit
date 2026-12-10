@@ -262,3 +262,29 @@ func TestLocalUser_AdminEndpoints(t *testing.T) {
 		t.Errorf("GET after delete: expected 404, got %d", rec.Code)
 	}
 }
+
+// TestPromoteUser_LocalUserRefused verifies that a local user cannot be made
+// an admin and that the refusal writes nothing.
+func TestPromoteUser_LocalUserRefused(t *testing.T) {
+	e, sqlDB := setupAdminTestServer(t)
+
+	rec := sendJSON(t, e, http.MethodPost, "/users", `{"username":"agent-1","email":"agent-1@example.com"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected HTTP 201, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	local := parseUserResponse(t, rec)
+	roleBefore, _, updatedBefore := fetchUserFromDB(t, sqlDB, local.ID)
+
+	for _, sel := range []string{local.ID, "agent-1", "agent-1@example.com"} {
+		rec = sendPost(t, e, "/users/"+sel+"/promote")
+		assertErrorResponse(t, rec, http.StatusConflict, "local users cannot be admins")
+	}
+
+	role, _, updated := fetchUserFromDB(t, sqlDB, local.ID)
+	if role != "user" || role != roleBefore {
+		t.Errorf("expected role to stay %q, got %q", roleBefore, role)
+	}
+	if updated != updatedBefore {
+		t.Errorf("expected updated_at to stay %q, got %q", updatedBefore, updated)
+	}
+}
