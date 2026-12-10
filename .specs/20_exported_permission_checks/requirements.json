@@ -1,0 +1,200 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "20",
+  "spec_name": "exported_permission_checks",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "RequirePermission in the root package",
+      "rationale": "A project's routes are where its own permissions matter, and a token scoped to some of them must be refused on the others.",
+      "system": "apikit root package",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "a handler calls apikit.RequirePermission(c, resourceType, action) on a request authenticated with the admin token or with an API key, of a user with role admin or role user",
+          "action": "return nil without looking at any permission list",
+          "contract": "returns nil",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "an Echo context whose AuthInfo was set with apikit.SetAuthInfo"
+            ],
+            "pseudocode": "in a new authz_test.go in the root package, mirroring TestRequirePermission_AdminToken and TestRequirePermission_APIKey of internal/auth/pat_rbac_test.go, a table over AuthInfo {admin_token; api_key role admin; api_key role user} and over the permission {widgets:read, never:registered}: assert apikit.RequirePermission(c, resource, action) == nil"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "event_driven",
+          "condition": "a handler calls apikit.RequirePermission(c, resourceType, action) on a request authenticated with a personal access token whose permissions hold exactly the string resourceType:action",
+          "action": "return nil",
+          "contract": "returns nil",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in authz_test.go, mirroring TestRequirePermission_PAT_Granted: c has AuthInfo {pat, permissions ['users:read', 'widgets:read']}; assert apikit.RequirePermission(c, 'widgets', 'read') == nil"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "a handler calls apikit.RequirePermission(c, resourceType, action) on a request authenticated with a personal access token whose permissions do not hold exactly resourceType:action, a permission no registry holds among them",
+          "action": "return an error that refuses the request",
+          "contract": "returns an *echo.HTTPError with Code 403 and Message \"insufficient permissions\"",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in authz_test.go, mirroring TestRequirePermission_PAT_Denied and TestRequirePermission_PAT_EmptyPermissions, a table over (token permissions, required): (['widgets:read'], widgets:create), ([], widgets:read), (['widgets:read'], widgets:rea), (['widgets:read'], widget:read), (['widgets:read:extra'], widgets:read), (['users:read'], never:registered): err = apikit.RequirePermission(c, resource, action); var he *echo.HTTPError; assert errors.As(err, &he); assert he.Code == 403; assert he.Message == 'insufficient permissions'"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "unwanted",
+          "condition": "a handler calls apikit.RequirePermission on a request that carries no AuthInfo",
+          "action": "return an error that refuses the request",
+          "contract": "returns an *echo.HTTPError with Code 403 and Message \"forbidden\"",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in authz_test.go: c is a fresh Echo context with no AuthInfo; err = apikit.RequirePermission(c, 'widgets', 'read'); assert errors.As(err, &he); assert he.Code == 403 and he.Message == 'forbidden'"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "RequireAdmin and RequireOwnerOrAdmin in the root package",
+      "rationale": "A project has routes only an admin may call and resources only their owner may touch, and it must not have to rebuild what admin-level means.",
+      "system": "apikit root package",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "event_driven",
+          "condition": "a handler calls apikit.RequireAdmin(c) on a request authenticated with the admin token or with the API key of a user with role admin",
+          "action": "return nil",
+          "contract": "returns nil",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in authz_test.go, mirroring TestRequireAdmin_AdminToken and TestRequireAdmin_AdminAPIKey of internal/auth/pat_rbac_test.go, a table over AuthInfo {admin_token; api_key role admin}: assert apikit.RequireAdmin(c) == nil"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "unwanted",
+          "condition": "a handler calls apikit.RequireAdmin(c) on a request authenticated with the API key of a user with role user, with any personal access token, one of a user with role admin among them, or on a request that carries no AuthInfo",
+          "action": "return an error that refuses the request",
+          "contract": "returns an *echo.HTTPError with Code 403 and Message \"forbidden\"",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in authz_test.go, mirroring TestRequireAdmin_RegularAPIKey, TestRequireAdmin_PAT and TestRequireAdmin_NoAuthInfo, a table over {api_key role user; pat role user; pat role admin with every permission; no AuthInfo}: err = apikit.RequireAdmin(c); assert errors.As(err, &he); assert he.Code == 403 and he.Message == 'forbidden'"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "event_driven",
+          "condition": "a handler calls apikit.RequireOwnerOrAdmin(c, resourceOwnerID) with a non-empty resourceOwnerID equal to the authenticated user's id, for an API key or a personal access token, or on a request for which apikit.RequireAdmin returns nil",
+          "action": "return nil",
+          "contract": "returns nil",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in authz_test.go, mirroring TestRequireOwnerOrAdmin_Owner and TestRequireOwnerOrAdmin_Admin, a table over (AuthInfo, owner): (api_key role user id u1, 'u1'), (pat id u1, 'u1'), (admin_token, 'u1'), (admin_token, ''), (api_key role admin id a1, 'u1'): assert apikit.RequireOwnerOrAdmin(c, owner) == nil"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "unwanted",
+          "condition": "a handler calls apikit.RequireOwnerOrAdmin(c, resourceOwnerID) on a request for which apikit.RequireAdmin returns an error and whose authenticated user id differs from resourceOwnerID, or with an empty resourceOwnerID, or on a request that carries no AuthInfo",
+          "action": "return an error that refuses the request",
+          "contract": "returns an *echo.HTTPError with Code 403 and Message \"forbidden\"",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in authz_test.go, mirroring TestRequireOwnerOrAdmin_Forbidden and TestRequireOwnerOrAdmin_EmptyOwnerID, a table over (AuthInfo, owner): (api_key role user id u1, 'u2'), (pat id u1, 'u2'), (api_key role user id u1, ''), (no AuthInfo, ''), (no AuthInfo, 'u1'): err = apikit.RequireOwnerOrAdmin(c, owner); assert errors.As(err, &he); assert he.Code == 403 and he.Message == 'forbidden'"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "ubiquitous",
+          "action": "for any AuthInfo and any arguments, return from apikit.RequirePermission, apikit.RequireAdmin and apikit.RequireOwnerOrAdmin what the functions of the same names in internal/auth return for them",
+          "contract": "both return nil, or both return an *echo.HTTPError with the same Code and the same Message",
+          "check": {
+            "kind": "property",
+            "pseudocode": "in server_internal_test.go, which is in package apikit and may import internal/auth, beside the existing tests, in the style of TestProperty_RequirePermissionBypass in internal/auth/property_smoke_test.go: over the domain credential type {none, admin_token, api_key, pat} x role {admin, user} x user id {'', 'u1'} x permissions {[], ['widgets:read'], ['widgets:read', 'users:read']} x (resource, action) {(widgets, read), (widgets, create)} x owner {'', 'u1', 'u2'}: assert same(RequirePermission(c, r, a), auth.RequirePermission(c, r, a)); assert same(RequireAdmin(c), auth.RequireAdmin(c)); assert same(RequireOwnerOrAdmin(c, o), auth.RequireOwnerOrAdmin(c, o))"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "The answer a caller of a guarded route sees",
+      "rationale": "A project's client must be able to tell a refusal on the project's route from one on apikit's by nothing at all.",
+      "system": "apikit server",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "unwanted",
+          "condition": "a handler registered on the API group returns the error of apikit.RequirePermission, apikit.RequireAdmin or apikit.RequireOwnerOrAdmin unchanged",
+          "action": "answer the request with the error envelope and not run the rest of the handler",
+          "contract": "HTTP 403 with Content-Type application/json and the body {\"error\": {\"code\": 403, \"message\": \"insufficient permissions\"}} for a personal access token that lacks the permission RequirePermission asked for, and {\"error\": {\"code\": 403, \"message\": \"forbidden\"}} in every other case",
+          "check": {
+            "same_as": "PATH-1"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "event_driven",
+          "condition": "a request with the admin token, an API key, or a personal access token that carries the permission reaches a route of a consuming project guarded with apikit.RequirePermission for a permission the project registered through Server.MountHandlers",
+          "action": "let the handler run and answer with what the handler returns",
+          "contract": "HTTP 200 with the handler's body",
+          "check": {
+            "same_as": "PATH-1"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A consuming project's route lets through a token that carries its permission and refuses one that does not",
+      "steps": [
+        {
+          "actor": "consuming project",
+          "action": "passes the permission widgets:read to Server.MountHandlers and registers GET /widgets on the API group with a handler that returns the error of apikit.RequirePermission(c, \"widgets\", \"read\") unchanged"
+        },
+        {
+          "actor": "user",
+          "action": "creates one token carrying widgets:read and one carrying only users:read through POST /user/tokens with an API key"
+        },
+        {
+          "actor": "caller",
+          "action": "sends GET /widgets with each of the two tokens, with the API key and with the admin token"
+        },
+        {
+          "actor": "apikit server",
+          "action": "authenticates each credential, runs the handler, and answers 200 for the admin token, the API key and the token with widgets:read"
+        },
+        {
+          "actor": "apikit server",
+          "action": "answers the token without widgets:read with 403 and the error envelope insufficient permissions"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "an apikit.Server with MountHandlers and the custom permission widgets:read",
+          "the authentication middleware",
+          "the server's error handler",
+          "the token endpoints, which create both tokens",
+          "a SQLite database opened with apikit.OpenDatabase"
+        ],
+        "setup": [
+          "a database seeded as setupValidationTestDB in validate_credential_test.go does: an admin token and an active user with an API key",
+          "the server's Echo instance served by httptest"
+        ],
+        "end_state": [
+          "GET /widgets answers 200 with the handler's body for the admin token, the API key and the token carrying widgets:read",
+          "GET /widgets answers 403 with {\"error\": {\"code\": 403, \"message\": \"insufficient permissions\"}} for the token carrying only users:read, and the handler's body is not written",
+          "a second route guarded with apikit.RequireAdmin answers 403 with message forbidden for both tokens and for the API key of the user with role user, and 200 for the admin token"
+        ],
+        "pseudocode": "a new end-to-end test in the root package beside TestMountHandlers_CustomPermissions in server_test.go: srv.MountHandlers(db, Permission{'widgets', 'read'}); api = srv.APIGroup(); api.GET('/widgets', func(c) { if err := RequirePermission(c, 'widgets', 'read'); err != nil { return err }; return c.JSON(200, {ok: true}) }); api.GET('/admin-only', the same with RequireAdmin); good = POST /user/tokens {name, permissions ['widgets:read']} with the API key; bad = POST /user/tokens {name, permissions ['users:read']}; for cred in {adminToken, apiKey, good.token}: assert GET /widgets is 200; r = GET /widgets with bad.token; assert r.status == 403; assert r.json == {error: {code: 403, message: 'insufficient permissions'}}; for cred in {good.token, bad.token, apiKey}: r = GET /admin-only; assert r.status == 403 and r.json.error.message == 'forbidden'; assert GET /admin-only with adminToken is 200"
+      }
+    }
+  ]
+}

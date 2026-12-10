@@ -1,0 +1,322 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "18",
+  "spec_name": "local_users",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Creating a local user through POST /users",
+      "rationale": "A project with no identity provider has no other way to get a user, and an agent needs a user of its own.",
+      "system": "apikit server",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "an admin-level caller sends POST /users with a non-empty username and email and with provider and provider_id each absent or empty",
+          "action": "create a user with role user, status active, provider local and provider_id equal to the new user's id, and return it",
+          "contract": "HTTP 201 with the user object: id a new UUID, username and email as sent, full_name \"\", role \"user\", status \"active\", provider \"local\", provider_id equal to id; the users table holds one more row with the same values",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "an empty users table",
+              "a request context carrying admin-level AuthInfo"
+            ],
+            "pseudocode": "in internal/handlers/users_test.go beside TestCreateUser_Success, a table over the bodies {no provider keys, provider \"\" and provider_id \"\"}: r = POST /users body; assert r.status == 201; assert r.json.provider == 'local'; assert r.json.provider_id == r.json.id; assert r.json.role == 'user' and r.json.status == 'active'; row = select provider, provider_id from users where id = r.json.id; assert row == ('local', r.json.id)"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "unwanted",
+          "condition": "POST /users carries a non-empty provider other than local and an absent or empty provider_id, or a non-empty provider_id and an absent or empty provider",
+          "action": "reject the request and create no user",
+          "contract": "HTTP 400 with the error envelope message \"missing required field: provider_id\" or \"missing required field: provider\", naming the one that is missing; the users row count is unchanged",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/handlers/users_test.go, extending the table of TestCreateUser_MissingFields with the cases {provider 'github' and no provider_id, provider_id '42' and no provider, provider_id '42' and provider ''}: r = POST /users body; assert r.status == 400; assert r.json.error.message == 'missing required field: ' + the missing one; assert count(users) == 0"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "POST /users carries provider equal to local, with or without a provider_id",
+          "action": "reject the request and create no user",
+          "contract": "HTTP 400 with the error envelope message `provider \"local\" is reserved`; the users row count is unchanged",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/handlers/users_test.go beside TestCreateUser_FreeFormProvider, a table over the bodies {provider 'local' with provider_id 'x', provider 'local' with no provider_id}: r = POST /users body; assert r.status == 400; assert r.json.error.message == 'provider \"local\" is reserved'; assert count(users) == 0; and one accepted case, provider 'Local' with provider_id 'x': assert r.status == 201 and r.json.provider == 'Local'"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "event_driven",
+          "condition": "an admin-level caller sends POST /users with username, email, a provider other than local and a provider_id, all non-empty",
+          "action": "create the user with the provider and provider_id as sent, as before this change",
+          "contract": "HTTP 201 with the user object whose provider and provider_id equal the values sent",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "the existing TestCreateUser_Success and TestCreateUser_FreeFormProvider in internal/handlers/users_test.go stay green unchanged: r = POST /users {username, email, provider 'github', provider_id '42'}; assert r.status == 201; assert r.json.provider == 'github' and r.json.provider_id == '42'"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "unwanted",
+          "condition": "a POST /users request for a local user carries a username or an email that another user holds",
+          "action": "reject the request and create no user",
+          "contract": "HTTP 409 with the error envelope message \"username already exists\" or \"email already exists\"; the users row count is unchanged",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "one existing user with username taken and email taken@example.com"
+            ],
+            "pseudocode": "in internal/handlers/users_test.go beside TestCreateUser_DuplicateUsername, and in users_email_conflict_test.go beside TestCreateUser_DuplicateEmail, with bodies that leave provider and provider_id out: r = POST /users {username 'taken', email 'new@example.com'}; assert r.status == 409 and r.json.error.message == 'username already exists'; r = POST /users {username 'new', email 'taken@example.com'}; assert r.status == 409 and r.json.error.message == 'email already exists'; assert count(users) == 1"
+          }
+        },
+        {
+          "id": "REQ-1.6",
+          "pattern": "unwanted",
+          "condition": "a caller that is not admin-level sends POST /users without provider and provider_id",
+          "action": "reject the request and create no user",
+          "contract": "HTTP 403 with the error envelope message \"forbidden\"; the users row count is unchanged",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/handlers/users_test.go, extending TestCreateUser_NonAdmin with a body that leaves provider and provider_id out, over the credentials {API key of a user with role user, personal access token}: r = POST /users body; assert r.status == 403; assert r.json.error.message == 'forbidden'; assert count(users) is unchanged"
+          }
+        },
+        {
+          "id": "REQ-1.7",
+          "pattern": "ubiquitous",
+          "action": "for any local user, return it from GET /users and from GET /users/:id by id, username and email with provider local, and apply PATCH /users/:id, POST /users/:id/block, POST /users/:id/unblock and DELETE /users/:id to it with the result they give for a user that has an OAuth identity",
+          "contract": "GET /users and GET /users/:id answer 200 with the local user, provider \"local\"; PATCH answers 200 with the new full_name; block and unblock answer 200 with status \"blocked\" and \"active\"; DELETE answers 204 and the row is gone",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "one local user created through POST /users"
+            ],
+            "pseudocode": "in internal/handlers/users_test.go, one test walking a local user through the admin endpoints: assert GET /users contains it with provider 'local'; for sel in {id, username, email}: assert GET /users/sel is 200 with provider 'local'; assert PATCH /users/id {full_name 'Agent One'} is 200 with full_name 'Agent One'; assert POST /users/id/block is 200 with status 'blocked'; assert POST /users/id/unblock is 200 with status 'active'; assert DELETE /users/id is 204; assert GET /users/id is 404"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "What a local user can never become",
+      "rationale": "A local user has no credential that could use admin rights, and a login that could claim it would hand an agent's user to whoever controls an identity provider.",
+      "system": "apikit server",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "unwanted",
+          "condition": "an admin-level caller sends POST /users/:id/promote for a user whose provider is local",
+          "action": "reject the request and leave the user's role and updated_at unchanged",
+          "contract": "HTTP 409 with the error envelope message \"local users cannot be admins\"; the user's role is still \"user\"",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "one local user"
+            ],
+            "pseudocode": "in internal/handlers/users_test.go beside TestPromoteUser_Success: before = select role, updated_at from users where id = local.id; r = POST /users/<local.id>/promote; assert r.status == 409; assert r.json.error.message == 'local users cannot be admins'; assert select role, updated_at from users where id = local.id == before; and for a user with provider 'github' the existing TestPromoteUser_Success stays green"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "unwanted",
+          "condition": "POST /auth/callback completes for a provider identity no user has yet, and the provider reports an email that a local user holds",
+          "action": "refuse the login, issue no API key and leave the local user unchanged",
+          "contract": "HTTP 409 with the OAuth error envelope message \"user already exists\"; the api_keys row count is unchanged; the local user's row is unchanged",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "one local user with email agent@example.com",
+              "a registered provider whose userinfo endpoint reports email agent@example.com and a provider id no user has"
+            ],
+            "pseudocode": "in internal/oauth/integration_test.go beside TestIntegration_CallbackDuplicateProviderIDConflict: before = select * from users where email = 'agent@example.com'; r = POST /auth/callback {provider, code, redirect_uri}; assert r.status == 409; assert r.json.error.message == 'user already exists'; assert count(api_keys) == 0; assert select * from users where email = 'agent@example.com' == before; assert count(users) == 1"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "unwanted",
+          "condition": "POST /auth/callback names the provider local",
+          "action": "refuse the login before any user is looked up, and issue no API key",
+          "contract": "HTTP 400 with the OAuth error envelope message \"unknown provider: local\"; the api_keys row count is unchanged",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "one local user",
+              "a registry holding one provider named github"
+            ],
+            "pseudocode": "in internal/oauth/integration_test.go beside TestIntegration_CallbackRemovedProviderReturns400: r = POST /auth/callback {provider 'local', code 'c', redirect_uri}; assert r.status == 400; assert r.json.error.message == 'unknown provider: local'; assert count(api_keys) == 0"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "unwanted",
+          "condition": "the server configuration holds an [[oauth.providers]] entry whose name is local",
+          "system": "configuration loader",
+          "action": "fail to load the configuration, so that the server does not start",
+          "contract": "config.Load, and so apikit.LoadConfig, returns a nil configuration and an error whose message contains `\"local\" is reserved`",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "a config.toml with one [[oauth.providers]] entry: name local, a client_id and a client_secret"
+            ],
+            "pseudocode": "in internal/oauth/config_test.go beside TestConfig_OAuthProviderDuplicateNames: cfg, err = config.Load(); assert cfg == nil; assert err != nil; assert err.Error() contains '\"local\" is reserved'"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "event_driven",
+          "condition": "the server opens a database file that the version before this change created and filled",
+          "system": "database layer",
+          "action": "open it without changing or removing any row of users, api_keys or pats",
+          "contract": "db.Open returns no error; every row of users, api_keys and pats reads back with the values it had",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "a database file created by executing the CREATE TABLE and CREATE INDEX statements of the schema as it is before this change, holding one user with provider github, one API key and one personal access token of that user"
+            ],
+            "pseudocode": "in internal/db/db_test.go: before = dump of users, api_keys, pats; d, err = db.Open(path); assert err == nil; assert dump of users, api_keys, pats == before; then insert a user with provider 'local' and provider_id equal to its id; assert no error"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Creating a local user with akc",
+      "rationale": "The admin of a project without an identity provider works from the command line.",
+      "system": "akc",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "akc admin users create is run with --username and --email and with neither --provider nor --provider-id",
+          "action": "send POST /users with a body holding username and email and neither provider nor provider_id, and print the user the server returns as JSON",
+          "contract": "exit code 0; stdout is the returned user object as indented JSON; the request body has exactly the keys username and email",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/cli/admin_users_test.go beside TestAdminUsersCreateCommand, with the users runner recording its arguments: run 'admin users create --username agent-1 --email agent-1@example.com'; assert the runner's CreateUser got provider '' and provider_id ''; assert stdout parses as the user the runner returned; assert exit code 0; and against an httptest server through the real runner built from a CmdClient: assert the received body == {username, email} with no other key"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "unwanted",
+          "condition": "akc admin users create is run with --provider and without --provider-id, or with --provider-id and without --provider",
+          "action": "refuse the command without sending a request",
+          "contract": "exit code 2; stdout is the error envelope with code 0 and message \"missing required flag: --provider-id\" or \"missing required flag: --provider\", naming the missing one; no HTTP request is made",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/cli/admin_users_test.go, rewriting TestAdminUsersCreateMissingProvider and TestAdminUsersCreateMissingProviderID, and in admin_smoke_test.go TestSMOKE3_AdminUsersCreateMissingProviderID: run create with --username, --email and only one of the two; assert stdout.error.message == 'missing required flag: --' + the missing one; assert cli.ExitCode(err) == 2; assert the runner's CreateUser was not called"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "event_driven",
+          "condition": "akc admin users create is run with --username, --email, --provider and --provider-id",
+          "action": "send POST /users with all four values, as before this change, and print the returned user as JSON",
+          "contract": "exit code 0; the request body holds username, email, provider and provider_id as given",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "the existing TestAdminUsersCreateCommand and TestAdminUsersCreateAgentInterface in internal/cli/admin_users_test.go stay green: run create with all four flags; assert the runner's CreateUser got the four values; assert exit code 0"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "The SDKs and the OpenAPI specification",
+      "rationale": "A consuming project creates its service accounts from code, and the OpenAPI specification is canonical for the REST surface.",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "Client.CreateUser is called with a CreateUserRequest whose Provider and ProviderID are empty",
+          "system": "Go SDK",
+          "action": "send POST /users and return the local user the server created",
+          "contract": "returns a *User whose Provider is \"local\" and whose ProviderID equals its ID, and a nil error",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the user handlers registered on an Echo instance over a real SQLite database, served by httptest, with admin-level authentication"
+            ],
+            "pseudocode": "in sdk_test.go beside TestCreateUser: u, err = client.CreateUser(ctx, &CreateUserRequest{Username: 'agent-1', Email: 'agent-1@example.com'}); assert err == nil; assert u.Provider == 'local'; assert u.ProviderID == u.ID"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "event_driven",
+          "condition": "create_user is called with username and email and without provider and provider_id",
+          "system": "Python SDK",
+          "action": "send POST /users with a JSON body holding username and email and neither provider nor provider_id, and return the user the server answers with",
+          "contract": "returns a User whose provider is \"local\"; the request body has exactly the keys username and email; with provider and provider_id both given the body holds all four, as before",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in packages/sdk-python/tests/test_admin_endpoints.py in class TestCreateUser beside test_create_user_post_body_and_returns_user, with respx: route POST /users answers 201 with a user whose provider is 'local'; u = client.create_user(username='agent-1', email='agent-1@example.com'); assert json of the request == {'username': 'agent-1', 'email': 'agent-1@example.com'}; assert u.provider == 'local'; and the existing four-argument test stays green"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "ubiquitous",
+          "system": "OpenAPI specification",
+          "action": "describe POST /users with only username and email required, with provider and provider_id optional, and with the 400 response for a reserved or half-given provider, and describe the 409 response of POST /users/{id}/promote for a local user",
+          "contract": "api/openapi.yaml validates; the createUser request body lists required [username, email]; createUser declares 201, 400, 403 and 409; promoteUser declares 409",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in api/api_test.go, extending TestOpenAPIPostUsers and TestOpenAPIPromoteUser: body = schema of the createUser request; assert body.required == ['username', 'email']; assert 'provider' and 'provider_id' are properties of body; assert responses of createUser include 201, 400, 403, 409; assert responses of promoteUser include 409; TestOpenAPISpec and TestOpenAPIRefResolution stay green"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "An admin creates a local user with akc on a server without an identity provider and reads it back",
+      "steps": [
+        {
+          "actor": "admin",
+          "action": "runs akc admin users create --username agent-1 --email agent-1@example.com with the admin token as the API key"
+        },
+        {
+          "actor": "akc",
+          "action": "sends POST /users with username and email and no provider"
+        },
+        {
+          "actor": "apikit server",
+          "action": "authenticates the admin token, creates the user with provider local and provider_id equal to its id, and answers 201"
+        },
+        {
+          "actor": "database",
+          "action": "holds the new users row with provider local"
+        },
+        {
+          "actor": "admin",
+          "action": "runs akc admin users show agent-1 and akc admin users promote agent-1"
+        },
+        {
+          "actor": "apikit server",
+          "action": "answers the show with the local user and refuses the promote with 409"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the akc command tree from apikit.RootCommand with apikit.AdminCmd",
+          "an apikit.Server with MountHandlers and no OAuth provider configured",
+          "the authentication middleware with a bootstrapped admin token",
+          "a SQLite database opened with apikit.OpenDatabase"
+        ],
+        "setup": [
+          "a temporary database with an admin token, seeded as setupValidationTestDB in validate_credential_test.go does",
+          "the server's Echo instance served by httptest",
+          "the CLI pointed at it through --endpoint-url and --api-key, with its config directory in a temporary directory"
+        ],
+        "end_state": [
+          "the create command exits 0 and prints a user whose provider is local and whose provider_id equals its id",
+          "the users table holds that row",
+          "the show command prints the same user",
+          "the promote command exits 1 with the message local users cannot be admins, and the row's role is still user"
+        ],
+        "pseudocode": "a new end-to-end test in the root package beside TestMountHandlers_NoPermissions in server_test.go: srv = NewServer(cfg with no providers); srv.MountHandlers(db); ts = httptest.NewServer(srv.Echo()); out = run root command 'admin users create --username agent-1 --email agent-1@example.com --endpoint-url ts.URL --api-key adminToken'; u = json(out); assert u.provider == 'local' and u.provider_id == u.id; assert json(run 'admin users show agent-1 ...') == u; err = run 'admin users promote agent-1 ...'; assert CLIExitCode(err) == 1; assert role of agent-1 in the database == 'user'"
+      }
+    }
+  ]
+}

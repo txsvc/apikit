@@ -1,0 +1,112 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "21",
+  "spec_name": "cli_ca_file",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "go vet ./...",
+    "spec_tests": "go test ./internal/cli/... . -count=1"
+  },
+  "dependencies": [],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Resolve the ca_file setting and build the trust it names",
+      "criteria": [
+        "REQ-1.1",
+        "REQ-2.3",
+        "REQ-3.1",
+        "REQ-3.2"
+      ],
+      "steps": [
+        "Add the behaviours of this task to internal/cli/config_test.go, root_test.go, smoke_test.go and a new tls_test.go, with a test helper that generates a CA and a server certificate it signs, and confirm they fail",
+        "Add the persistent flag --ca-file to the root command and the key ca_file to the CLI's configuration type and to the template of a new config.toml; a config.toml without the key keeps loading",
+        "Resolve the setting in flag, then <PREFIX>_CA_FILE, then config.toml order, as optional, without the fallback to an unprefixed variable that the three older settings have",
+        "Add, in a new internal/cli/tls.go, one function that builds the trust pool from a base pool and a CA file: it reads the file, appends every certificate in it to a copy of the base, and returns `cannot read CA file <path>: <reason>` when the file cannot be read and `CA file <path> contains no PEM certificate` when nothing was appended; the base it is given in production is the system's pool",
+        "In the root command's pre-run step, when a CA file is set and the endpoint URL begins with https://, build the pool before the client is created and return its error, so that the command fails with exit code 2 and its envelope before any connection is opened",
+        "When the endpoint URL begins with http://, skip the step entirely: the file is not opened"
+      ],
+      "touches": [
+        "internal/cli/config.go",
+        "internal/cli/root.go",
+        "internal/cli/tls.go",
+        "internal/cli/tls_test.go",
+        "internal/cli/config_test.go",
+        "internal/cli/root_test.go",
+        "internal/cli/smoke_test.go"
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Send the command tree's requests with the CA file's trust",
+      "criteria": [
+        "REQ-1.2",
+        "REQ-1.4",
+        "REQ-2.1",
+        "REQ-3.3"
+      ],
+      "steps": [
+        "Add the behaviours of this task to internal/cli/smoke_test.go and user_test.go, against httptest TLS servers whose certificate is written to a PEM file, and confirm they fail",
+        "Give the client the root command puts in the context an HTTP client whose transport is a copy of the default transport with the pool of task 1 as its root authorities, when a CA file is set and the endpoint is https; with no CA file, or an http endpoint, the client is built as before",
+        "Keep the admin runners, DoRequest, DoRequestRaw and the default 30 second timeout working through that client, so that the built-in commands, the admin commands and a consuming project's commands that call CLIClientFromCmd all get the trust with no change of their own",
+        "In DoRequest and DoRequestRaw, turn a failed verification of the server's certificate into the client error `server certificate is not trusted: <endpoint_url>: <reason>` with code 2, whether or not a CA file is set; every other transport error keeps its message",
+        "Confirm with a recording TLS server that no request, and so no Authorization header, reaches the handler when the certificate is not trusted",
+        "Say in the doc comments of NewCmdClient and of apikit.NewCLIClient and apikit.CLIClientFromCmd that the client from the command tree carries the CA setting and a client built directly does not; run `make doc` and commit the regenerated docs/generated files"
+      ],
+      "touches": [
+        "internal/cli/user.go",
+        "internal/cli/root.go",
+        "internal/cli/tls.go",
+        "internal/cli/user_test.go",
+        "internal/cli/smoke_test.go",
+        "cli.go",
+        "docs/generated"
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... . -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Use and store the CA file in login and version, and document the setting",
+      "criteria": [
+        "REQ-1.3",
+        "REQ-2.2",
+        "REQ-3.4",
+        "REQ-3.5"
+      ],
+      "steps": [
+        "Add the behaviours of this task to internal/cli/login_test.go, version_test.go and config_test.go and confirm they fail",
+        "Resolve the CA file in login and in version the way they resolve the endpoint URL, since neither passes the root command's pre-run step",
+        "In login, with a CA file set and an https endpoint, build the pool before the first request and fail with its error; send the provider discovery, the code exchange and the API key validation through a client that trusts the pool",
+        "In login, report a failed verification of the server's certificate as `server certificate is not trusted: <endpoint_url>: <reason>`; in every failure of this task the browser is not opened, nothing further is sent and config.toml is not written",
+        "After a successful login, in both flows, write ca_file beside the three other keys: the absolute path of the resolved CA file, or an empty value when none is set",
+        "In version, fetch the server's version through a client that trusts the pool; on an unusable CA file send nothing, and on that or an untrusted certificate write the existing warning to stderr with the failure's message, leave server_version out and exit 0",
+        "Describe the setting in docs/cli.md: the global flag, the config file format, the resolution order with <PREFIX>_CA_FILE and no unprefixed fallback, what login stores, the three failures with their messages, and that an http endpoint ignores it",
+        "Describe in docs/custom-cli.md that commands taking the client with CLIClientFromCmd trust the CA file with no code of their own, and add the CLI setting to docs/configuration.md beside the note on where CLI settings live",
+        "Add the setting to the CLI quick start of README.md if it lists the CLI's flags or environment variables"
+      ],
+      "touches": [
+        "internal/cli/login.go",
+        "internal/cli/version.go",
+        "internal/cli/config.go",
+        "internal/cli/login_test.go",
+        "internal/cli/version_test.go",
+        "internal/cli/config_test.go",
+        "internal/cli/smoke_test.go",
+        "docs/cli.md",
+        "docs/custom-cli.md",
+        "docs/configuration.md",
+        "README.md"
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... -count=1` passes",
+        "`bin/akc --help` after `make build` lists --ca-file among the global flags"
+      ]
+    }
+  ]
+}

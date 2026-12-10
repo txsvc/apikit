@@ -1,0 +1,135 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "19",
+  "spec_name": "local_user_tokens",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "go vet ./...",
+    "spec_tests": "go test ./internal/handlers/... ./internal/cli/... ./api/... . -count=1"
+  },
+  "dependencies": [
+    {
+      "spec": "18",
+      "reason": "issues tokens for the local users that package creates, and tells them apart by the provider local it gives them"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Create a token for a local user at POST /users/:id/tokens",
+      "criteria": [
+        "REQ-1"
+      ],
+      "steps": [
+        "Add the behaviours of this task to internal/handlers/pat_test.go, reusing the request bodies of the TestCreatePAT_* tests, and confirm they fail",
+        "Register POST /users/:id/tokens with the personal access token handlers, which hold the permission registry; update the route list in the comments of RegisterRoutes and of RegisterUserHandlers",
+        "Decide the refusals in this order: a caller that is not admin-level gets 403 forbidden; a selector that names no user gets 404 user not found; a user whose provider is not local gets 409 `tokens can be created only for local users`; a blocked local user gets 409 `user is blocked`; only then read the body",
+        "Resolve the user by id, username or email with the resolver the other /users/:id endpoints use, and read its provider and status in one query",
+        "Move the validation of name, permissions and expires out of the handler of POST /user/tokens into one function both endpoints call, so that each mistake gets the same status and message from both; the existing TestCreatePAT_* tests stay green unchanged",
+        "Do not apply the privilege check of POST /user/tokens: every admin-level caller may grant any registered permission, a consuming project's own included",
+        "Share the generation of the token id and secret, the hashing, the expiry computation, the insert with its retry on a token id collision, and the 201 response with POST /user/tokens; the row's user_id is the resolved local user's id, not the caller's",
+        "Confirm that the token shows in GET /users/:id/tokens and in the owner's GET /user/tokens without the plaintext or the hash",
+        "Describe the endpoint in docs/api.md: the body, the 201 answer shown once, and the refusals in their order"
+      ],
+      "touches": [
+        "internal/handlers/pat.go",
+        "internal/handlers/users.go",
+        "internal/handlers/pat_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/handlers/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Prove that the token acts as its user and never as an admin",
+      "criteria": [
+        "REQ-2"
+      ],
+      "steps": [
+        "Add the two integration tests of this task to validate_credential_test.go in the root package, on a server with MountHandlers over a real database and a bootstrapped admin token, creating the local user and its token through the REST endpoints",
+        "Confirm that GET /users, POST /users and POST /users/:id/tokens answer 403 forbidden to a token that carries every registered permission",
+        "Confirm that a token of a blocked local user is refused with 403 `user is blocked` and accepted again after the user is unblocked",
+        "Change the authentication middleware only if one of the tests fails; the expectation is that it does not change",
+        "Describe the service account in docs/authentication.md: a local user plus a token an admin created, what its AuthInfo holds, that it is never admin-level, and how blocking the user and revoking the token stop it"
+      ],
+      "touches": [
+        "validate_credential_test.go",
+        "internal/auth",
+        "docs/authentication.md"
+      ],
+      "done_when": [
+        "`go test . -run 'ValidateCredential|LocalUser' -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Create a token with akc and the Go SDK",
+      "criteria": [
+        "REQ-3",
+        "REQ-4.1",
+        "REQ-4.2"
+      ],
+      "steps": [
+        "Add the behaviours of this task to internal/cli/admin_tokens_test.go and sdk_test.go and confirm they fail",
+        "Add the create subcommand to akc admin tokens: one positional user selector, --name, --permissions and --expires with the default 90, and the annotations method POST, path /users/:id/tokens, auth admin",
+        "Refuse a missing user with `missing required argument: user_id` and a missing --name or --permissions with `missing required flag: --<name>`, through the admin argument and flag helpers, before anything is sent",
+        "Split --permissions with the helper akc tokens create uses and check --expires with its helper; print their errors through the admin error helper, so that the exit code is 2 and nothing is sent",
+        "Add a create function to the tokens runner, taking the user, the name, the permissions and the expiry, and build it from the CmdClient as a POST to /users/<user>/tokens with the body {name, permissions, expires}",
+        "Print the returned object as JSON on success; on a refusal print the envelope with the server's status and message, which gives exit code 1",
+        "Add Client.CreateUserToken(ctx, userID, *CreateTokenRequest) (*PATFull, error) beside ListUserTokens, with a doc comment that says the user must be a local user and that the token is returned once",
+        "Describe the command in docs/cli.md under akc admin tokens and in the command tree, add it to the admin workflow example, and add the method to the Go SDK part of docs/api.md",
+        "Run `make doc` and commit the regenerated docs/generated files"
+      ],
+      "touches": [
+        "internal/cli/admin_tokens.go",
+        "internal/cli/runners.go",
+        "internal/cli/root.go",
+        "internal/cli/admin_tokens_test.go",
+        "sdk_admin.go",
+        "sdk_test.go",
+        "server_test.go",
+        "docs/cli.md",
+        "docs/api.md",
+        "docs/generated"
+      ],
+      "depends_on": [
+        1
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... . -count=1` passes",
+        "`bin/akc admin tokens create --help` after `make build` shows the user argument and the three flags"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Cover the endpoint in the Python SDK and the OpenAPI specification",
+      "criteria": [
+        "REQ-4.3",
+        "REQ-4.4"
+      ],
+      "steps": [
+        "Add the behaviours of this task to packages/sdk-python/tests/test_admin_endpoints.py and to api/api_test.go and confirm they fail",
+        "Add create_user_token(user_id, *, name, permissions, expires=90) to the Python client beside list_user_tokens, building its body with the CreateTokenRequest model and returning a PATWithSecret",
+        "Add the post operation to /users/{id}/tokens in api/openapi.yaml with an operationId of its own, the request body schema of POST /user/tokens, the 201 response that POST /user/tokens declares, and the responses 400, 401, 403, 404 and 409 with their messages in the descriptions",
+        "Say in the operation's description that the user must be a local user and that the token is shown once"
+      ],
+      "touches": [
+        "packages/sdk-python/src/apikit/client.py",
+        "packages/sdk-python/tests/test_admin_endpoints.py",
+        "api/openapi.yaml",
+        "api/api_test.go"
+      ],
+      "depends_on": [
+        1
+      ],
+      "done_when": [
+        "`uv run pytest -q` in packages/sdk-python passes, and `uv run ruff check .` and `uv run mypy src` there report nothing",
+        "`go test ./api/... -count=1` passes",
+        "`make check-spec` validates api/openapi.yaml"
+      ]
+    }
+  ]
+}
