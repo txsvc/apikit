@@ -1,0 +1,65 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "20",
+  "spec_name": "exported_permission_checks",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "go vet ./...",
+    "spec_tests": "go test . ./internal/auth/... -count=1"
+  },
+  "dependencies": [],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Export RequirePermission, RequireAdmin and RequireOwnerOrAdmin from the root package",
+      "criteria": [
+        "REQ-1",
+        "REQ-2"
+      ],
+      "steps": [
+        "Add the tables of this task to a new authz_test.go in the root package, setting the AuthInfo of each case with apikit.SetAuthInfo, and the comparison with internal/auth to server_internal_test.go; confirm they fail to compile",
+        "Add RequirePermission(c, resourceType, action), RequireAdmin(c) and RequireOwnerOrAdmin(c, resourceOwnerID) to apikit.go beside GetAuthInfo, each returning what the function of the same name in internal/auth returns for the same arguments; no rule is written a second time",
+        "Give each a doc comment a consuming project can work from: which credentials pass, that a personal access token never passes RequireAdmin, that an empty resourceOwnerID matches nobody, that a request with no AuthInfo is refused, and that returning the error unchanged answers 403 with the error envelope",
+        "Confirm the refusals are *echo.HTTPError values with Code 403 and the messages `insufficient permissions` and `forbidden`",
+        "Run `make doc` and commit the regenerated docs/generated/apikit.txt"
+      ],
+      "touches": [
+        "apikit.go",
+        "authz_test.go",
+        "server_internal_test.go",
+        "docs/generated"
+      ],
+      "done_when": [
+        "`go test . -count=1` passes",
+        "`go doc . RequirePermission`, `go doc . RequireAdmin` and `go doc . RequireOwnerOrAdmin` print the three functions"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Guard a route of the example server and document the checks for consuming projects",
+      "criteria": [
+        "REQ-3"
+      ],
+      "steps": [
+        "Add the end-to-end test of this task to server_test.go in the root package: a server with MountHandlers and the permission widgets:read, a route on the API group guarded with apikit.RequirePermission and one guarded with apikit.RequireAdmin, both returning the error unchanged, and tokens created through POST /user/tokens",
+        "Confirm that the token without the permission gets 403 with the envelope message `insufficient permissions`, that the admin-only route answers 403 `forbidden` to every credential that is not admin-level, and that the handler's own body is written only for a credential that passes; change the server's error handler only if the test fails",
+        "In examples/server/main.go, add GET /widgets on the API group, guarded with apikit.RequirePermission(c, \"widgets\", \"read\") and returning the error unchanged, beside the unguarded GET /hello; say in a comment which credentials pass",
+        "In docs/authentication.md, say that the three checks are exported from the root package, show the guarded route of the example server, and replace the registration example that imports internal/auth with the one a consuming project can use, apikit.Permission values passed to Server.MountHandlers",
+        "Add the three functions to the public Go API part of docs/api.md and mention the guarded route in examples/README.md"
+      ],
+      "touches": [
+        "server_test.go",
+        "errors.go",
+        "examples/server/main.go",
+        "examples/README.md",
+        "docs/authentication.md",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go build ./...` in examples/server succeeds",
+        "`go test . -count=1` passes"
+      ]
+    }
+  ]
+}

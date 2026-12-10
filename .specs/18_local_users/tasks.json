@@ -1,0 +1,139 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "18",
+  "spec_name": "local_users",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "go vet ./...",
+    "spec_tests": "go test ./internal/handlers/... ./internal/oauth/... ./internal/config/... ./internal/db/... ./internal/cli/... ./api/... . -count=1"
+  },
+  "dependencies": [],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Create a local user when POST /users names no provider",
+      "criteria": [
+        "REQ-1"
+      ],
+      "steps": [
+        "Add the behaviours of this task to internal/handlers/users_test.go and users_email_conflict_test.go, extending the existing TestCreateUser_* tests, and confirm the new cases fail",
+        "In createUser, keep username and email required; treat an absent and an empty provider or provider_id alike",
+        "Refuse provider equal to local, exactly and case-sensitively, with 400 `provider \"local\" is reserved`, before the check for a missing provider_id",
+        "Refuse a request that gives only one of provider and provider_id with 400 `missing required field: <the missing one>`",
+        "When both are absent or empty, generate the user id first and insert the row with provider local and provider_id equal to that id; role user, status active, full_name empty, the AfterCreate hook called inside the transaction as for any created user",
+        "Keep the request with both given, the 409 answers for a duplicate username or email, and the 403 for a caller that is not admin-level exactly as they are",
+        "Add the test that walks a local user through list, show by id, username and email, update, block, unblock and delete; no handler other than createUser changes for it",
+        "Update the comment of createUser and the description of POST /users in docs/api.md: the two optional fields, the provider local, the reserved name"
+      ],
+      "touches": [
+        "internal/handlers/users.go",
+        "internal/handlers/users_test.go",
+        "internal/handlers/users_email_conflict_test.go",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/handlers/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Keep a local user from becoming an admin or being claimed by a login",
+      "criteria": [
+        "REQ-2"
+      ],
+      "steps": [
+        "Add the behaviours of this task to internal/handlers/users_test.go, internal/oauth/integration_test.go, internal/oauth/config_test.go and internal/db/db_test.go and confirm the new cases that describe changed behaviour fail",
+        "In promoteUser, after the user is fetched and before the already-admin shortcut, refuse a user whose provider is local with 409 `local users cannot be admins`, writing nothing",
+        "In validateOAuthProviders, refuse an entry named local with an error that contains `\"local\" is reserved` and names the entry, after the check that the name is present",
+        "Confirm, with the two new tests in internal/oauth/integration_test.go, that a login reporting a local user's email answers 409 `user already exists` and that a login naming the provider local answers 400 `unknown provider: local`, in both cases with no api_keys row and the local user unchanged; change the callback handler only if one of them fails",
+        "Add the database test that opens a file created with the schema as it is before this change and holding a user, an API key and a token, and confirms every row reads back; the schema statements do not change",
+        "Describe the reserved provider name in docs/configuration.md under the OAuth provider requirements, and the local user in docs/authentication.md: what it is, that it cannot log in, hold an API key or be promoted",
+        "Add the 409 of the promote endpoint to docs/api.md"
+      ],
+      "touches": [
+        "internal/handlers/users.go",
+        "internal/handlers/users_test.go",
+        "internal/config/load.go",
+        "internal/oauth/config_test.go",
+        "internal/oauth/integration_test.go",
+        "internal/db/db_test.go",
+        "docs/configuration.md",
+        "docs/authentication.md",
+        "docs/api.md"
+      ],
+      "done_when": [
+        "`go test ./internal/handlers/... ./internal/oauth/... ./internal/config/... ./internal/db/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Create a local user with akc and the Go SDK",
+      "criteria": [
+        "REQ-3",
+        "REQ-4.1"
+      ],
+      "steps": [
+        "Add the behaviours of this task to internal/cli/admin_users_test.go, internal/cli/admin_smoke_test.go and sdk_test.go, rewriting the tests that expect --provider and --provider-id to be required, and confirm the new cases fail",
+        "In akc admin users create, keep --username and --email required; make --provider and --provider-id optional as a pair",
+        "When exactly one of the pair is given, print the error envelope `missing required flag: --<the missing one>` through the admin error helper and send nothing; the exit code is 2",
+        "In the users runner built from the CmdClient, leave provider and provider_id out of the request body when both are empty, and send all four when both are given",
+        "Update the flag descriptions and the command's long help to say that leaving both out creates a local user",
+        "Confirm with the new SDK test that Client.CreateUser with an empty Provider and ProviderID returns a user with provider local from the real user handlers; the client code changes only if it fails. Say in the doc comments of Client.CreateUser and CreateUserRequest that leaving both empty creates a local user",
+        "Update docs/cli.md under akc admin users create and the admin workflow example, and the Go SDK part of docs/api.md",
+        "Run `make doc` and commit the regenerated docs/generated files, since doc comments of exported identifiers changed"
+      ],
+      "touches": [
+        "internal/cli/admin_users.go",
+        "internal/cli/root.go",
+        "internal/cli/admin_users_test.go",
+        "internal/cli/admin_smoke_test.go",
+        "sdk_admin.go",
+        "sdk_types.go",
+        "sdk_test.go",
+        "server_test.go",
+        "docs/cli.md",
+        "docs/api.md",
+        "docs/generated"
+      ],
+      "depends_on": [
+        1
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... . -count=1` passes",
+        "`bin/akc admin users create --help` after `make build` shows --provider and --provider-id as optional"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Cover local users in the Python SDK and the OpenAPI specification",
+      "criteria": [
+        "REQ-4.2",
+        "REQ-4.3"
+      ],
+      "steps": [
+        "Add the behaviours of this task to packages/sdk-python/tests/test_admin_endpoints.py and to api/api_test.go and confirm the new cases fail",
+        "In the Python client, make provider and provider_id of create_user optional keyword arguments that default to None, and leave a None out of the request body; the CreateUserRequest model already drops None fields once the two are typed as optional",
+        "Say in the docstring of create_user that leaving both out creates a local user",
+        "In api/openapi.yaml, make username and email the only required properties of the createUser request body, describe provider and provider_id as optional with the value local for a local user, and describe the 400 answers for a reserved and a half-given provider",
+        "Add the 409 response for a local user to promoteUser in api/openapi.yaml",
+        "Say in the User schema's description of provider that local marks a user with no OAuth identity"
+      ],
+      "touches": [
+        "packages/sdk-python/src/apikit/client.py",
+        "packages/sdk-python/src/apikit/models.py",
+        "packages/sdk-python/tests/test_admin_endpoints.py",
+        "api/openapi.yaml",
+        "api/api_test.go"
+      ],
+      "depends_on": [
+        1
+      ],
+      "done_when": [
+        "`uv run pytest -q` in packages/sdk-python passes, and `uv run ruff check .` and `uv run mypy src` there report nothing",
+        "`go test ./api/... -count=1` passes",
+        "`make check-spec` validates api/openapi.yaml"
+      ]
+    }
+  ]
+}
