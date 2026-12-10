@@ -458,12 +458,15 @@ func TestCreateUser_MissingFields(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e, _ := setupAdminTestServer(t)
+			e, sqlDB := setupAdminTestServer(t)
 
 			rec := sendJSON(t, e, http.MethodPost, "/users", tt.body)
 
 			expectedMessage := "missing required field: " + tt.missingField
 			assertErrorResponse(t, rec, http.StatusBadRequest, expectedMessage)
+			if n := countUsers(t, sqlDB); n != 0 {
+				t.Errorf("expected no user row, got %d", n)
+			}
 		})
 	}
 }

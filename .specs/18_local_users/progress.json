@@ -3,11 +3,123 @@
   "spec_id": "18",
   "spec_name": "local_users",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-10T21:14:47Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_LocalUser",
+              "failed": {
+                "at": "2026-12-10T21:13:34Z",
+                "tree": "80616427e990a30d6ae482f75f1f1df1f7784def"
+              },
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "no_red": "a request naming only one of provider and provider_id is already refused with this message; the existing table covers it and gains the row-count assertion",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_MissingFields",
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_ReservedProviderLocal",
+              "failed": {
+                "at": "2026-12-10T21:13:34Z",
+                "tree": "80616427e990a30d6ae482f75f1f1df1f7784def"
+              },
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "no_red": "unchanged behaviour: the request with both fields given is created as before, covered by the existing tests",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_Success",
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            },
+            {
+              "test": "./internal/handlers:TestCreateUser_FreeFormProvider",
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_LocalUserDuplicate",
+              "failed": {
+                "at": "2026-12-10T21:13:34Z",
+                "tree": "80616427e990a30d6ae482f75f1f1df1f7784def"
+              },
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.6",
+          "no_red": "the admin check already runs before the body is read, so a caller that is not admin-level is refused before and after the change",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_LocalUserNotAdmin",
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.7",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestLocalUser_AdminEndpoints",
+              "failed": {
+                "at": "2026-12-10T21:13:34Z",
+                "tree": "80616427e990a30d6ae482f75f1f1df1f7784def"
+              },
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
