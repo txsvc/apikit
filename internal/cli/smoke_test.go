@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -1130,5 +1131,105 @@ func TestSmokeSpec15_PreValidationNoNetworkRequest(t *testing.T) {
 	}
 	if !strings.Contains(env.Error.Message, "no API key configured") {
 		t.Errorf("error message = %q, want to contain %q", env.Error.Message, "no API key configured")
+	}
+}
+
+// TestSmokeUnreadableCAFileFailsBeforeAnyConnection verifies that a command
+// whose CA file does not exist, is a directory or cannot be read fails with
+// exit code 2 and an envelope that names the path, and that the server sees
+// no connection.
+func TestSmokeUnreadableCAFileFailsBeforeAnyConnection(t *testing.T) {
+	dir := t.TempDir()
+	unreadable := writeTestFile(t, dir, "unreadable.pem", newTestCA(t, "unreadable").pem)
+	if err := os.Chmod(unreadable, 0); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+
+	paths := []struct {
+		name string
+		path string
+		skip bool
+	}{
+		{name: "missing file", path: filepath.Join(dir, "missing.pem")},
+		{name: "directory", path: dir},
+		{name: "file without read permission", path: unreadable, skip: os.Geteuid() == 0},
+	}
+	commands := [][]string{{"user", "show"}, {"admin", "users", "list"}}
+
+	for _, p := range paths {
+		for _, command := range commands {
+			t.Run(p.name+"/"+strings.Join(command, " "), func(t *testing.T) {
+				if p.skip {
+					t.Skip("root reads a file of mode 0000")
+				}
+				setupCATestEnv(t)
+				srv := startTLSTestServer(t, http.NotFoundHandler())
+
+				args := append(append([]string{}, command...),
+					"--endpoint-url", srv.URL, "--api-key", "k", "--ca-file", p.path)
+				stdout, _, err := runCLITree(t, nil, args...)
+
+				if code := ExitCode(err); code != 2 {
+					t.Errorf("exit code = %d, want 2 (error: %v)", code, err)
+				}
+				var env errorEnvelope
+				if jsonErr := json.Unmarshal([]byte(stdout), &env); jsonErr != nil {
+					t.Fatalf("stdout is not an error envelope: %v\nstdout: %s", jsonErr, stdout)
+				}
+				if wantPrefix := "cannot read CA file " + p.path + ": "; !strings.HasPrefix(env.Error.Message, wantPrefix) {
+					t.Errorf("message = %q, want it to start with %q", env.Error.Message, wantPrefix)
+				}
+				if len(env.Error.Message) <= len("cannot read CA file "+p.path+": ") {
+					t.Errorf("message = %q, want a reason after the path", env.Error.Message)
+				}
+				if n := srv.conns.Load(); n != 0 {
+					t.Errorf("the server accepted %d connections, want 0", n)
+				}
+			})
+		}
+	}
+}
+
+// TestSmokeCAFileWithoutCertificateFailsBeforeAnyConnection verifies that a
+// command whose CA file can be read and holds no PEM certificate fails with
+// exit code 2 and an envelope that says so, and that the server sees no
+// connection.
+func TestSmokeCAFileWithoutCertificateFailsBeforeAnyConnection(t *testing.T) {
+	contents := []struct {
+		name    string
+		content []byte
+	}{
+		{name: "empty file", content: nil},
+		{name: "plain text", content: []byte("not a certificate")},
+		{name: "private key block", content: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("0123456789abcdef")})},
+		{name: "certificate block that is no certificate", content: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("0123456789abcdef")})},
+	}
+
+	for _, c := range contents {
+		t.Run(c.name, func(t *testing.T) {
+			setupCATestEnv(t)
+			srv := startTLSTestServer(t, http.NotFoundHandler())
+			file := writeTestFile(t, t.TempDir(), "ca.pem", c.content)
+
+			stdout, _, err := runCLITree(t, nil,
+				"user", "show", "--endpoint-url", srv.URL, "--api-key", "k", "--ca-file", file)
+
+			if code := ExitCode(err); code != 2 {
+				t.Errorf("exit code = %d, want 2 (error: %v)", code, err)
+			}
+			var env errorEnvelope
+			if jsonErr := json.Unmarshal([]byte(stdout), &env); jsonErr != nil {
+				t.Fatalf("stdout is not an error envelope: %v\nstdout: %s", jsonErr, stdout)
+			}
+			if want := "CA file " + file + " contains no PEM certificate"; env.Error.Message != want {
+				t.Errorf("message = %q, want %q", env.Error.Message, want)
+			}
+			if n := srv.conns.Load(); n != 0 {
+				t.Errorf("the server accepted %d connections, want 0", n)
+			}
+			if got := srv.requests(); len(got) != 0 {
+				t.Errorf("requests reached the handler: %v", got)
+			}
+		})
 	}
 }

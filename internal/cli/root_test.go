@@ -310,7 +310,7 @@ func TestExecuteNeverCallsPrintErrorOnSuccess(t *testing.T) {
 // =========================================================================
 
 // TestPersistentFlagsExist verifies that --endpoint-url, --user-id,
-// --api-key, and --json are defined as persistent flags on the root command.
+// --api-key, --ca-file, and --json are defined as persistent flags on the root command.
 func TestPersistentFlagsExist(t *testing.T) {
 	rootCmd := RootCommand()
 	flags := rootCmd.PersistentFlags()
@@ -322,6 +322,7 @@ func TestPersistentFlagsExist(t *testing.T) {
 		{"endpoint-url", "string"},
 		{"user-id", "string"},
 		{"api-key", "string"},
+		{"ca-file", "string"},
 		{"json", "bool"},
 	}
 

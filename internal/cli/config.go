@@ -10,18 +10,22 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// CLIConfig represents the three-field TOML config file.
+// CLIConfig represents the TOML config file.
 type CLIConfig struct {
 	EndpointURL string `toml:"endpoint_url"`
 	UserID      string `toml:"user_id"`
 	APIKey      string `toml:"api_key"`
+	// CAFile is the path of a PEM file of CA certificates to trust in
+	// addition to the system's. Empty, or absent from the file, means none.
+	CAFile string `toml:"ca_file"`
 }
 
 // configTemplate is the hard-coded template for initial config.toml,
-// ensuring all three keys appear in the file regardless of TOML encoder behavior.
+// ensuring all keys appear in the file regardless of TOML encoder behavior.
 const configTemplate = `endpoint_url = ""
 user_id = ""
 api_key = ""
+ca_file = ""
 `
 
 // InitConfig creates the config directory and initial config.toml if they
@@ -181,6 +185,21 @@ func ResolveField(fieldName, flagName, flagValue string, flagChanged bool, envVa
 	}
 
 	return "", nil
+}
+
+// resolveCAFile resolves the optional CA file setting: the flag --ca-file
+// when it was given and is non-empty, else the prefixed environment variable
+// (such as AK_CA_FILE), else ca_file of config.toml. It returns "" when none
+// is set. Unlike the older settings it has no unprefixed environment
+// variable.
+func resolveCAFile(flagValue string, flagChanged bool, configValue string) string {
+	if flagChanged && flagValue != "" {
+		return flagValue
+	}
+	if envVal := os.Getenv(PrefixedEnvVar("CA_FILE")); envVal != "" {
+		return envVal
+	}
+	return configValue
 }
 
 // ResolveEndpointURL is a package-level helper for auth-exempt commands

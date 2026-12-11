@@ -3,11 +3,88 @@
   "spec_id": "21",
   "spec_name": "cli_ca_file",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-11T07:03:01Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestCAFileSetting_ResolutionOrder",
+              "failed": {
+                "at": "2026-12-11T07:01:33Z",
+                "tree": "d2b1ac30b2fb3764270df10c53d2a1f7a3319d00"
+              },
+              "passed": {
+                "at": "2026-12-11T07:03:00Z",
+                "tree": "37c90d67d1e999234a00f9e540c74ca8c743e770"
+              }
+            },
+            {
+              "test": "./internal/cli:TestPersistentFlagsExist",
+              "failed": {
+                "at": "2026-12-11T07:01:33Z",
+                "tree": "d2b1ac30b2fb3764270df10c53d2a1f7a3319d00"
+              },
+              "passed": {
+                "at": "2026-12-11T07:03:00Z",
+                "tree": "37c90d67d1e999234a00f9e540c74ca8c743e770"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestBuildTrustPool_AddsEveryCAOfTheFileToTheBase",
+              "failed": {
+                "at": "2026-12-11T07:01:33Z",
+                "tree": "d2b1ac30b2fb3764270df10c53d2a1f7a3319d00"
+              },
+              "passed": {
+                "at": "2026-12-11T07:03:00Z",
+                "tree": "37c90d67d1e999234a00f9e540c74ca8c743e770"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestSmokeUnreadableCAFileFailsBeforeAnyConnection",
+              "failed": {
+                "at": "2026-12-11T07:01:33Z",
+                "tree": "d2b1ac30b2fb3764270df10c53d2a1f7a3319d00"
+              },
+              "passed": {
+                "at": "2026-12-11T07:03:00Z",
+                "tree": "37c90d67d1e999234a00f9e540c74ca8c743e770"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestSmokeCAFileWithoutCertificateFailsBeforeAnyConnection",
+              "failed": {
+                "at": "2026-12-11T07:01:33Z",
+                "tree": "d2b1ac30b2fb3764270df10c53d2a1f7a3319d00"
+              },
+              "passed": {
+                "at": "2026-12-11T07:03:00Z",
+                "tree": "37c90d67d1e999234a00f9e540c74ca8c743e770"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
