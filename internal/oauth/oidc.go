@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
+
+	"github.com/txsvc/apikit/internal/config"
 )
 
 // providerTypeOIDC is the type of a provider entry for a generic OpenID
@@ -196,4 +200,94 @@ func stringClaim(claims map[string]json.RawMessage, name string) string {
 		return ""
 	}
 	return value
+}
+
+// discoveryPath is where an OpenID Connect provider serves its discovery
+// document, below its issuer.
+const discoveryPath = "/.well-known/openid-configuration"
+
+// maxDiscoveryDocument bounds how much of a discovery document is read.
+const maxDiscoveryDocument = 1 << 20
+
+// discoverEndpoints returns the endpoints of an oidc entry: the ones the
+// entry writes, and the others from the discovery document of its issuer,
+// which is read within timeout.
+//
+// The document is accepted when the answer has status 200 and is JSON, its
+// issuer equals the configured one, one trailing "/" aside, and it holds
+// every endpoint the entry does not write, each an https URL, or http on
+// localhost or 127.0.0.1. The error says which of these failed.
+func discoverEndpoints(client *http.Client, pc ProviderConfig, timeout time.Duration) (oidcEndpoints, error) {
+	endpoints := oidcEndpoints{
+		authorizeURL: pc.AuthorizeURL,
+		tokenURL:     pc.TokenURL,
+		userinfoURL:  pc.UserinfoURL,
+	}
+	issuer := strings.TrimSuffix(pc.Issuer, "/")
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, issuer+discoveryPath, nil)
+	if err != nil {
+		return endpoints, fmt.Errorf("discovery document unreachable: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return endpoints, discoveryTransportError(err, timeout)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return endpoints, fmt.Errorf("discovery document answered with status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDiscoveryDocument))
+	if err != nil {
+		return endpoints, discoveryTransportError(err, timeout)
+	}
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(body, &document); err != nil {
+		return endpoints, errors.New("discovery document is not JSON")
+	}
+
+	if got := stringClaim(document, "issuer"); strings.TrimSuffix(got, "/") != issuer {
+		return endpoints, fmt.Errorf("discovery document names the issuer %q, not %q", got, pc.Issuer)
+	}
+
+	for _, endpoint := range []struct {
+		field string
+		url   *string
+	}{
+		{"authorization_endpoint", &endpoints.authorizeURL},
+		{"token_endpoint", &endpoints.tokenURL},
+		{"userinfo_endpoint", &endpoints.userinfoURL},
+	} {
+		if *endpoint.url != "" {
+			// Written in the entry: it wins over the discovered one.
+			continue
+		}
+		discovered := stringClaim(document, endpoint.field)
+		if discovered == "" {
+			return endpoints, fmt.Errorf("discovery document has no %s", endpoint.field)
+		}
+		if err := config.ValidateProviderURL(discovered); err != nil {
+			return endpoints, fmt.Errorf("discovery document: %s %w", endpoint.field, err)
+		}
+		*endpoint.url = discovered
+	}
+
+	return endpoints, nil
+}
+
+// discoveryTransportError words a failed request for a discovery document:
+// it timed out, or the provider could not be reached.
+func discoveryTransportError(err error, timeout time.Duration) error {
+	var timedOut interface{ Timeout() bool }
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timedOut) && timedOut.Timeout()) {
+		return fmt.Errorf("discovery document timed out after %s", timeout)
+	}
+	return fmt.Errorf("discovery document unreachable: %w", err)
 }

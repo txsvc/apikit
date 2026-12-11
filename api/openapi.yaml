@@ -109,13 +109,15 @@ components:
         provider:
           type: string
           description: >-
-            OAuth identity provider name (e.g. github, google), or "local"
-            for a local user, which has no OAuth identity.
+            OAuth identity provider name (github, google, or the configured
+            name of an OpenID Connect provider), or "local" for a local user,
+            which has no OAuth identity.
         provider_id:
           type: string
           description: >-
-            Unique user identifier assigned by the OAuth provider. For a
-            local user, the user's own id.
+            Unique user identifier assigned by the OAuth provider; for an
+            OpenID Connect provider, its subject identifier. For a local
+            user, the user's own id.
         created_at:
           type: string
           format: date-time
@@ -175,7 +177,9 @@ components:
       properties:
         name:
           type: string
-          description: Name of the OAuth provider (e.g. github, google).
+          description: >-
+            Name of the OAuth provider: github, google, or the configured
+            name of an OpenID Connect provider.
         authorize_url:
           type: string
           description: URL to initiate the OAuth authorization flow.
@@ -623,17 +627,28 @@ paths:
       operationId: getAuthProviders
       summary: List OAuth providers
       description: >-
-        Lists configured OAuth providers. Public — no authentication required.
-        Responses are cacheable for 5 minutes.
+        Lists the configured OAuth providers that are ready: github, google
+        and OpenID Connect providers. An OpenID Connect provider whose
+        discovery document could not be read yet is left out until it was
+        read. Public — no authentication required. Responses are cacheable
+        for 5 minutes, unless a configured provider is not ready: then the
+        response carries Cache-Control: no-store.
       security: []
       responses:
         '200':
-          description: List of configured OAuth providers.
+          description: List of the configured OAuth providers that are ready.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
             Cache-Control:
-              $ref: '#/components/headers/CacheControlPublic'
+              description: >-
+                public, max-age=300 while every configured provider is ready;
+                no-store while one is not.
+              schema:
+                type: string
+                enum:
+                  - 'public, max-age=300'
+                  - 'no-store'
           content:
             application/json:
               schema:
@@ -663,7 +678,9 @@ paths:
               properties:
                 provider:
                   type: string
-                  description: OAuth provider name (e.g. github, google).
+                  description: >-
+                    OAuth provider name: github, google, or the configured
+                    name of an OpenID Connect provider.
                 code:
                   type: string
                   description: OAuth authorization code.
@@ -722,7 +739,22 @@ paths:
         '502':
           description: >-
             The provider user info request failed, or the provider returned an
-            empty user id.
+            empty user id. For an OpenID Connect provider also: it returned no
+            email, or an email it does not report as verified while the
+            provider's entry requires one ("email not verified by provider").
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: >-
+            The named OpenID Connect provider is configured but not ready: its
+            discovery document could not be read yet. The message is
+            "provider unavailable: <name>". The provider was not called and
+            no user was created or changed.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'

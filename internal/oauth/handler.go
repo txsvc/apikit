@@ -25,7 +25,8 @@ type callbackRequest struct {
 }
 
 // RegisterOAuthHandlers mounts the OAuth endpoints on the given Echo group:
-//   - GET  /auth/providers  — lists configured providers (cached 5 min)
+//   - GET  /auth/providers  — lists the ready providers (cached 5 min while
+//     every configured provider is ready)
 //   - POST /auth/callback   — exchanges an authorization code for a user + API key
 //
 // An optional after-user-create hook may be passed as the last argument.
@@ -36,22 +37,14 @@ func RegisterOAuthHandlers(group *echo.Group, registry *Registry, database *db.D
 	if len(hooks) > 0 {
 		hook = hooks[0]
 	}
-	group.GET("/auth/providers", handleProviders(registry), cachePublicMiddleware)
+	group.GET("/auth/providers", handleProviders(registry))
 	group.POST("/auth/callback", handleCallback(registry, database, externalURL, hook))
-}
-
-// cachePublicMiddleware sets Cache-Control: public, max-age=300 on the response.
-func cachePublicMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
-	return func(c echo.Context) error {
-		c.Response().Header().Set("Cache-Control", "public, max-age=300")
-		return next(c)
-	}
 }
 
 // handleCallback returns an Echo handler for POST /auth/callback.
 // It implements the full OAuth callback flow:
 //  1. Parse and validate request body
-//  2. Look up the provider in the registry
+//  2. Look up the provider in the registry; one that is not ready is 503
 //  3. Validate redirect URI against the allowlist
 //  4. Exchange the authorization code for an access token
 //  5. Retrieve user info from the identity provider
@@ -89,10 +82,14 @@ func handleCallback(registry *Registry, database *db.DB, externalURL string, aft
 			}
 		}
 
-		// Provider lookup.
-		provider := registry.Get(req.Provider)
-		if provider == nil {
+		// Provider lookup. A configured provider whose discovery document
+		// was not accepted yet is not ready: no login can go through it.
+		provider, configured := registry.Resolve(req.Provider)
+		if !configured {
 			return oauthError(c, http.StatusBadRequest, "unknown provider: "+req.Provider)
+		}
+		if provider == nil {
+			return oauthError(c, http.StatusServiceUnavailable, "provider unavailable: "+req.Provider)
 		}
 
 		// --- 8.2: Redirect URI validation, code exchange, user info ---

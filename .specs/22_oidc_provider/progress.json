@@ -3,7 +3,7 @@
   "spec_id": "22",
   "spec_name": "oidc_provider",
   "schema_version": 3,
-  "updated_at": "2026-12-11T08:50:51Z",
+  "updated_at": "2026-12-11T09:00:44Z",
   "tasks": [
     {
       "id": 1,
@@ -253,7 +253,129 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_DiscoveryMakesTheProviderReady",
+              "failed": {
+                "at": "2026-12-11T08:54:42Z",
+                "tree": "7a1e25417a1ae0e4f13915bcc99caa443de706e3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:00:42Z",
+                "tree": "848d982fc7845292d765763756b7c2647bc253da"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "no_red": "an entry with all three URLs was made ready without any request by the previous task, which knew no discovery; the test passes before this task and guards that the reading added here leaves such an entry alone",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_NoDiscoveryWhenAllEndpointsAreWritten",
+              "passed": {
+                "at": "2026-12-11T09:00:42Z",
+                "tree": "848d982fc7845292d765763756b7c2647bc253da"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_UnusableDiscoveryDocumentLeavesTheProviderOut",
+              "failed": {
+                "at": "2026-12-11T08:54:42Z",
+                "tree": "7a1e25417a1ae0e4f13915bcc99caa443de706e3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:00:42Z",
+                "tree": "848d982fc7845292d765763756b7c2647bc253da"
+              }
+            },
+            {
+              "test": ".:TestMountHandlers_UnreachableOIDCProviderStillServes",
+              "failed": {
+                "at": "2026-12-11T08:54:42Z",
+                "tree": "7a1e25417a1ae0e4f13915bcc99caa443de706e3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:00:42Z",
+                "tree": "848d982fc7845292d765763756b7c2647bc253da"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_ProvidersLeaveOutAProviderThatIsNotReady",
+              "failed": {
+                "at": "2026-12-11T08:54:42Z",
+                "tree": "7a1e25417a1ae0e4f13915bcc99caa443de706e3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:00:42Z",
+                "tree": "848d982fc7845292d765763756b7c2647bc253da"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_CallbackForAProviderThatIsNotReadyIsRefused",
+              "failed": {
+                "at": "2026-12-11T08:54:42Z",
+                "tree": "7a1e25417a1ae0e4f13915bcc99caa443de706e3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:00:42Z",
+                "tree": "848d982fc7845292d765763756b7c2647bc253da"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.6",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_DiscoveryIsReadAgainAfterThirtySeconds",
+              "failed": {
+                "at": "2026-12-11T08:54:42Z",
+                "tree": "7a1e25417a1ae0e4f13915bcc99caa443de706e3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:00:42Z",
+                "tree": "848d982fc7845292d765763756b7c2647bc253da"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.7",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_DiscoveryIsReadAgainAfterThirtySeconds",
+              "failed": {
+                "at": "2026-12-11T08:54:42Z",
+                "tree": "7a1e25417a1ae0e4f13915bcc99caa443de706e3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:00:42Z",
+                "tree": "848d982fc7845292d765763756b7c2647bc253da"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
