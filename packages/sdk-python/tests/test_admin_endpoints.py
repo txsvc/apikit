@@ -10,14 +10,17 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 import respx
 
 from apikit import (
     PAT,
     APIKey,
     Client,
+    ConflictError,
     NotModifiedError,
     Organization,
+    PATWithSecret,
     User,
 )
 
@@ -52,6 +55,14 @@ SAMPLE_PAT_DICT: dict[str, object] = {
     "created_at": "2024-01-01T00:00:00Z",
     "expires_at": "2025-01-01T00:00:00Z",
     "revoked_at": None,
+}
+
+SAMPLE_PAT_WITH_SECRET_DICT: dict[str, object] = {
+    "token": "ak_pat_tok-1_secret",
+    "token_id": "tok-1",
+    "name": "ci",
+    "permissions": ["users:read"],
+    "expires_at": "2025-01-01T00:00:00Z",
 }
 
 SAMPLE_ORG_DICT: dict[str, object] = {
@@ -364,6 +375,71 @@ class TestUserTokenManagement:
         ).mock(return_value=httpx.Response(204))
         c = Client("https://api.example.com", api_key="tok")
         c.revoke_user_token("u1", "tok-1")  # returns None on 204
+
+    @respx.mock
+    def test_create_user_token_posts_body_and_returns_secret(self) -> None:
+        """POST /users/u-1/tokens returns PATWithSecret on 201."""
+        route = respx.post(
+            "https://api.example.com/api/v1/users/u-1/tokens"
+        ).mock(
+            return_value=httpx.Response(
+                201, json=SAMPLE_PAT_WITH_SECRET_DICT
+            )
+        )
+        c = Client("https://api.example.com", api_key="tok")
+        token = c.create_user_token(
+            "u-1", name="ci", permissions=["users:read"]
+        )
+        assert json.loads(route.calls.last.request.content) == {
+            "name": "ci",
+            "permissions": ["users:read"],
+            "expires": 90,
+        }
+        assert isinstance(token, PATWithSecret)
+        assert token.token == "ak_pat_tok-1_secret"
+        assert token.token_id == "tok-1"
+
+    @respx.mock
+    def test_create_user_token_sends_given_expiry(self) -> None:
+        """An expires argument replaces the default of 90 days."""
+        route = respx.post(
+            "https://api.example.com/api/v1/users/u-1/tokens"
+        ).mock(
+            return_value=httpx.Response(
+                201, json=SAMPLE_PAT_WITH_SECRET_DICT
+            )
+        )
+        c = Client("https://api.example.com", api_key="tok")
+        c.create_user_token(
+            "u-1", name="ci", permissions=["users:read"], expires=0
+        )
+        body = json.loads(route.calls.last.request.content)
+        assert body["expires"] == 0
+
+    @respx.mock
+    def test_create_user_token_refusal_raises_conflict(self) -> None:
+        """A 409 for a user who is not a local user raises ConflictError."""
+        respx.post(
+            "https://api.example.com/api/v1/users/octocat/tokens"
+        ).mock(
+            return_value=httpx.Response(
+                409,
+                json={
+                    "error": {
+                        "code": 409,
+                        "message": (
+                            "tokens can be created only for local users"
+                        ),
+                    }
+                },
+            )
+        )
+        c = Client("https://api.example.com", api_key="tok")
+        with pytest.raises(ConflictError) as excinfo:
+            c.create_user_token(
+                "octocat", name="ci", permissions=["users:read"]
+            )
+        assert "only for local users" in str(excinfo.value)
 
 
 # ===========================================================================

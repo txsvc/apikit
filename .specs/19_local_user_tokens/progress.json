@@ -3,27 +3,364 @@
   "spec_id": "19",
   "spec_name": "local_user_tokens",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-11T06:10:23Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUserToken_LocalUser",
+              "failed": {
+                "at": "2026-12-11T05:59:41Z",
+                "tree": "615b9d5363d6ed0b31765625a6485f726cc3ecec"
+              },
+              "passed": {
+                "at": "2026-12-11T06:00:57Z",
+                "tree": "37e4a9cf764f5286998c547b39c660c6bce19b1b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUserToken_RequiresAdmin",
+              "failed": {
+                "at": "2026-12-11T05:59:41Z",
+                "tree": "615b9d5363d6ed0b31765625a6485f726cc3ecec"
+              },
+              "passed": {
+                "at": "2026-12-11T06:00:57Z",
+                "tree": "37e4a9cf764f5286998c547b39c660c6bce19b1b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUserToken_UnknownUser",
+              "failed": {
+                "at": "2026-12-11T05:59:41Z",
+                "tree": "615b9d5363d6ed0b31765625a6485f726cc3ecec"
+              },
+              "passed": {
+                "at": "2026-12-11T06:00:57Z",
+                "tree": "37e4a9cf764f5286998c547b39c660c6bce19b1b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUserToken_NotLocalUser",
+              "failed": {
+                "at": "2026-12-11T05:59:41Z",
+                "tree": "615b9d5363d6ed0b31765625a6485f726cc3ecec"
+              },
+              "passed": {
+                "at": "2026-12-11T06:00:57Z",
+                "tree": "37e4a9cf764f5286998c547b39c660c6bce19b1b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUserToken_BlockedLocalUser",
+              "failed": {
+                "at": "2026-12-11T05:59:41Z",
+                "tree": "615b9d5363d6ed0b31765625a6485f726cc3ecec"
+              },
+              "passed": {
+                "at": "2026-12-11T06:00:57Z",
+                "tree": "37e4a9cf764f5286998c547b39c660c6bce19b1b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.6",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUserToken_InvalidBody",
+              "failed": {
+                "at": "2026-12-11T05:59:41Z",
+                "tree": "615b9d5363d6ed0b31765625a6485f726cc3ecec"
+              },
+              "passed": {
+                "at": "2026-12-11T06:00:57Z",
+                "tree": "37e4a9cf764f5286998c547b39c660c6bce19b1b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.7",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUserToken_ListedForAdminAndOwner",
+              "failed": {
+                "at": "2026-12-11T05:59:41Z",
+                "tree": "615b9d5363d6ed0b31765625a6485f726cc3ecec"
+              },
+              "passed": {
+                "at": "2026-12-11T06:00:57Z",
+                "tree": "37e4a9cf764f5286998c547b39c660c6bce19b1b"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-2.1",
+          "no_red": "the criterion shares the smoke check of PATH-1, which the integration task writes; this test covers it at the REST level and passes at once because the authentication middleware already authenticates any stored token as its owner and did not change",
+          "tests": [
+            {
+              "test": "./:TestLocalUserToken_ActsAsItsUserUntilRevoked",
+              "passed": {
+                "at": "2026-12-11T06:02:58Z",
+                "tree": "927f6df86b7a424ed3e680acfa6365ed50e83b40"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "no_red": "RequireAdmin already refused every personal access token before this package; the test confirms it for a token created through the new endpoint, and the middleware did not change",
+          "tests": [
+            {
+              "test": "./:TestLocalUserToken_NeverAdminLevel",
+              "passed": {
+                "at": "2026-12-11T06:02:58Z",
+                "tree": "927f6df86b7a424ed3e680acfa6365ed50e83b40"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "no_red": "the authentication middleware already refused the token of a blocked user (TestValidateCredential_AC2_BlockedUser); the test confirms it for a local user's token, and the middleware did not change",
+          "tests": [
+            {
+              "test": "./:TestLocalUserToken_RefusedWhileUserBlocked",
+              "passed": {
+                "at": "2026-12-11T06:02:58Z",
+                "tree": "927f6df86b7a424ed3e680acfa6365ed50e83b40"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "no_red": "the criterion shares the smoke check of PATH-1, which the integration task writes; DELETE /users/:id/tokens/:token_id and the refusal of a revoked token already existed and did not change",
+          "tests": [
+            {
+              "test": "./:TestLocalUserToken_ActsAsItsUserUntilRevoked",
+              "passed": {
+                "at": "2026-12-11T06:02:58Z",
+                "tree": "927f6df86b7a424ed3e680acfa6365ed50e83b40"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAdminTokensCreateCommand",
+              "failed": {
+                "at": "2026-12-11T06:04:25Z",
+                "tree": "c442e13aa419f502e8f6e9b97f7c3dac3812bd51"
+              },
+              "passed": {
+                "at": "2026-12-11T06:06:30Z",
+                "tree": "6c6ca17bc4d3b9e5f7390de59767794e9ed0256b"
+              }
+            },
+            {
+              "test": "./internal/cli:TestTokensRunner_CreateUserTokenRequest",
+              "failed": {
+                "at": "2026-12-11T06:04:25Z",
+                "tree": "c442e13aa419f502e8f6e9b97f7c3dac3812bd51"
+              },
+              "passed": {
+                "at": "2026-12-11T06:06:30Z",
+                "tree": "6c6ca17bc4d3b9e5f7390de59767794e9ed0256b"
+              }
+            },
+            {
+              "test": "./internal/cli:TestAdminTokensCreateAgentInterface",
+              "failed": {
+                "at": "2026-12-11T06:04:25Z",
+                "tree": "c442e13aa419f502e8f6e9b97f7c3dac3812bd51"
+              },
+              "passed": {
+                "at": "2026-12-11T06:06:30Z",
+                "tree": "6c6ca17bc4d3b9e5f7390de59767794e9ed0256b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAdminTokensCreateMissingArgs",
+              "failed": {
+                "at": "2026-12-11T06:04:25Z",
+                "tree": "c442e13aa419f502e8f6e9b97f7c3dac3812bd51"
+              },
+              "passed": {
+                "at": "2026-12-11T06:06:30Z",
+                "tree": "6c6ca17bc4d3b9e5f7390de59767794e9ed0256b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAdminTokensCreateInvalidFlags",
+              "failed": {
+                "at": "2026-12-11T06:04:25Z",
+                "tree": "c442e13aa419f502e8f6e9b97f7c3dac3812bd51"
+              },
+              "passed": {
+                "at": "2026-12-11T06:06:30Z",
+                "tree": "6c6ca17bc4d3b9e5f7390de59767794e9ed0256b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAdminTokensCreateServerRefusal",
+              "failed": {
+                "at": "2026-12-11T06:04:25Z",
+                "tree": "c442e13aa419f502e8f6e9b97f7c3dac3812bd51"
+              },
+              "passed": {
+                "at": "2026-12-11T06:06:30Z",
+                "tree": "6c6ca17bc4d3b9e5f7390de59767794e9ed0256b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./:TestCreateUserToken",
+              "failed": {
+                "at": "2026-12-11T06:04:25Z",
+                "tree": "c442e13aa419f502e8f6e9b97f7c3dac3812bd51"
+              },
+              "passed": {
+                "at": "2026-12-11T06:06:30Z",
+                "tree": "6c6ca17bc4d3b9e5f7390de59767794e9ed0256b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./:TestCreateUserToken_ServerRefusal",
+              "failed": {
+                "at": "2026-12-11T06:04:25Z",
+                "tree": "c442e13aa419f502e8f6e9b97f7c3dac3812bd51"
+              },
+              "passed": {
+                "at": "2026-12-11T06:06:30Z",
+                "tree": "6c6ca17bc4d3b9e5f7390de59767794e9ed0256b"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-4.3",
+          "no_red": "the covering tests are pytest tests, which speca cannot run here: the three test_create_user_token_* tests of TestUserTokenManagement in packages/sdk-python/tests/test_admin_endpoints.py. Run by hand before the change, all three failed with AttributeError: 'Client' object has no attribute 'create_user_token'. The Go test named is the nearest runnable one",
+          "tests": [
+            {
+              "test": "./api:TestOpenAPIAdminCreateUserToken",
+              "failed": {
+                "at": "2026-12-11T06:07:54Z",
+                "tree": "45edfb5679411f69c2ff749486620127d8c1fc7a"
+              },
+              "passed": {
+                "at": "2026-12-11T06:08:38Z",
+                "tree": "9d80943302c74ae043125fd26553f3f6d13f6178"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.4",
+          "tests": [
+            {
+              "test": "./api:TestOpenAPIAdminCreateUserToken",
+              "failed": {
+                "at": "2026-12-11T06:07:54Z",
+                "tree": "45edfb5679411f69c2ff749486620127d8c1fc7a"
+              },
+              "passed": {
+                "at": "2026-12-11T06:08:38Z",
+                "tree": "9d80943302c74ae043125fd26553f3f6d13f6178"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "tests": [
+            {
+              "test": "./:TestServer_AdminIssuesTokenForLocalUserWithAKC",
+              "passed": {
+                "at": "2026-12-11T06:10:23Z",
+                "tree": "d46545f8eda2506f6b5c632ba4314d95e4b6c6ff"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

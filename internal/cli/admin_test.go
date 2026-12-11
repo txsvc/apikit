@@ -203,6 +203,7 @@ func TestAdminTokensSubcommands(t *testing.T) {
 	expected := map[string]bool{
 		"list":   false,
 		"revoke": false,
+		"create": false,
 	}
 
 	for _, sub := range cmd.Commands() {
@@ -220,8 +221,8 @@ func TestAdminTokensSubcommands(t *testing.T) {
 		}
 	}
 
-	if len(cmd.Commands()) != 2 {
-		t.Errorf("admin tokens has %d subcommands, want 2", len(cmd.Commands()))
+	if len(cmd.Commands()) != 3 {
+		t.Errorf("admin tokens has %d subcommands, want 3", len(cmd.Commands()))
 	}
 }
 

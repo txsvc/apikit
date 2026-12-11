@@ -1916,6 +1916,98 @@ func TestOpenAPIAdminUserTokens(t *testing.T) {
 	assertXRequestID(t, op, "200", label)
 }
 
+// responseSchemaRef returns the $ref of a response's application/json schema,
+// or the empty string when the schema is written inline.
+func responseSchemaRef(t *testing.T, op *v3high.Operation, code, label string) string {
+	t.Helper()
+	resp := requireResponse(t, op, code, label)
+	if resp.Content == nil {
+		t.Fatalf("%s: response %s has no content", label, code)
+	}
+	mt := resp.Content.GetOrZero("application/json")
+	if mt == nil || mt.Schema == nil {
+		t.Fatalf("%s: response %s has no application/json schema", label, code)
+	}
+	return mt.Schema.GetReference()
+}
+
+// TestOpenAPIAdminCreateUserToken verifies POST /users/{id}/tokens: admin
+// bearerAuth, an operationId of its own, the request body of
+// POST /user/tokens, the full token object as its 201 answer, and its
+// refusals 400, 401, 403, 404 and 409.
+func TestOpenAPIAdminCreateUserToken(t *testing.T) {
+	doc := loadSpec(t)
+	label := "POST /users/{id}/tokens"
+	op := mustGetOp(t, doc, "post", "/users/{id}/tokens")
+	own := mustGetOp(t, doc, "post", "/user/tokens")
+
+	assertBearerAuth(t, op, label)
+
+	// The operationId is one no other operation has.
+	if op.OperationId == "" {
+		t.Errorf("%s: no operationId", label)
+	}
+	uses := 0
+	for _, pi := range doc.Paths.PathItems.FromOldest() {
+		for _, method := range allMethods {
+			if other := getOperation(pi, method); other != nil && other.OperationId == op.OperationId {
+				uses++
+			}
+		}
+	}
+	if uses != 1 {
+		t.Errorf("%s: operationId %q is used by %d operations, want 1", label, op.OperationId, uses)
+	}
+
+	// Request body: the one POST /user/tokens takes.
+	schema := requireRequestBodySchema(t, op, label)
+	ownSchema := requireRequestBodySchema(t, own, "POST /user/tokens")
+	required := slices.Sorted(slices.Values(schema.Required))
+	if !slices.Equal(required, []string{"name", "permissions"}) {
+		t.Errorf("%s: request body requires %v, want exactly [name permissions]", label, required)
+	}
+	if schema.Properties == nil {
+		t.Fatalf("%s: request body has no properties", label)
+	}
+	for field := range ownSchema.Properties.KeysFromOldest() {
+		if schema.Properties.GetOrZero(field) == nil {
+			t.Errorf("%s: request body missing the '%s' property of POST /user/tokens", label, field)
+		}
+	}
+	if schema.Properties.Len() != ownSchema.Properties.Len() {
+		t.Errorf("%s: request body has %d properties, POST /user/tokens has %d",
+			label, schema.Properties.Len(), ownSchema.Properties.Len())
+	}
+	if expires := schema.Properties.GetOrZero("expires"); expires == nil {
+		t.Errorf("%s: request body missing 'expires' property", label)
+	} else {
+		var enum []string
+		for _, node := range expires.Schema().Enum {
+			enum = append(enum, node.Value)
+		}
+		if !slices.Equal(enum, []string{"0", "30", "60", "90"}) {
+			t.Errorf("%s: expires enum = %v, want [0 30 60 90]", label, enum)
+		}
+	}
+
+	// 201: the schema the 201 of POST /user/tokens refers to.
+	ref := responseSchemaRef(t, op, "201", label)
+	ownRef := responseSchemaRef(t, own, "201", "POST /user/tokens")
+	if ref == "" || ref != ownRef {
+		t.Errorf("%s: 201 refers to %q, want the schema of POST /user/tokens, %q", label, ref, ownRef)
+	}
+	if respSchema := requireResponseSchema(t, op, "201", label); respSchema.Properties == nil ||
+		respSchema.Properties.GetOrZero("token") == nil {
+		t.Errorf("%s: 201 response has no 'token' property", label)
+	}
+
+	for _, code := range []string{"400", "401", "403", "404", "409"} {
+		assertResponseDefined(t, op, code, label)
+	}
+	assertCacheControl(t, op, "201", "no-store", label)
+	assertXRequestID(t, op, "201", label)
+}
+
 // ============================================================================
 // TS-03-41 (Task 3.2) — Validates: 03-REQ-9.12
 // ============================================================================

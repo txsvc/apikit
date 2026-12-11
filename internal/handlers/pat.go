@@ -51,7 +51,8 @@ func NewPATHandler(database *db.DB, registry *auth.PermissionRegistry) *PATHandl
 	}
 }
 
-// CreatePATRequest represents the JSON request body for POST /user/tokens.
+// CreatePATRequest represents the JSON request body for POST /user/tokens
+// and POST /users/:id/tokens.
 type CreatePATRequest struct {
 	Name        string   `json:"name"`
 	Permissions []string `json:"permissions"`
@@ -106,8 +107,9 @@ type patRecord struct {
 // RegisterRoutes registers POST /user/tokens, GET /user/tokens,
 // GET /user/tokens/:token_id, DELETE /user/tokens/:token_id,
 // PUT /user/tokens/:token_id/permissions,
-// PATCH /user/tokens/:token_id/permissions, and
-// DELETE /user/tokens/:token_id/permissions
+// PATCH /user/tokens/:token_id/permissions,
+// DELETE /user/tokens/:token_id/permissions, and
+// POST /users/:id/tokens
 // on the provided Echo group.
 func (h *PATHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/user/tokens", h.createPAT)
@@ -117,56 +119,28 @@ func (h *PATHandler) RegisterRoutes(g *echo.Group) {
 	g.PUT("/user/tokens/:token_id/permissions", h.replacePATPermissions)
 	g.PATCH("/user/tokens/:token_id/permissions", h.addPATPermissions)
 	g.DELETE("/user/tokens/:token_id/permissions", h.removePATPermissions)
+
+	// An admin creates a token for a local user. The route lives here, not
+	// with the other /users/:id routes, because creating a token needs the
+	// permission registry.
+	g.POST("/users/:id/tokens", h.createUserPAT)
 }
 
-// createPAT handles POST /user/tokens — creates a new personal access token.
-// Validates the request body, checks privilege escalation for PAT credentials,
-// generates a random token_id and secret, hashes the secret, stores the PAT in
-// the database, and returns the one-time plaintext token in the response.
+// createPAT handles POST /user/tokens — creates a new personal access token
+// for the caller. Validates the request body, checks privilege escalation for
+// PAT credentials, and stores and returns the token.
 func (h *PATHandler) createPAT(c echo.Context) error {
-	// Auth check: require tokens:manage permission (09-REQ-1.2).
+	// Auth check: require tokens:manage permission.
 	if err := auth.RequirePermission(c, "tokens", "manage"); err != nil {
 		return apiutil.WriteAPIError(c, http.StatusForbidden, "insufficient permissions")
 	}
 
-	// Decode JSON request body (09-REQ-3.7).
-	var req CreatePATRequest
-	if err := c.Bind(&req); err != nil {
-		return apiutil.WriteAPIError(c, http.StatusBadRequest, "invalid request body")
+	req, expiresDays, ok := h.readCreatePATRequest(c)
+	if !ok {
+		return nil // Error already written to response.
 	}
 
-	// Validate name (09-REQ-3.1, 09-REQ-3.2).
-	if req.Name == "" {
-		return apiutil.WriteAPIError(c, http.StatusBadRequest, "name is required")
-	}
-	if len(req.Name) > 255 {
-		return apiutil.WriteAPIError(c, http.StatusBadRequest, "name must be 255 characters or fewer")
-	}
-
-	// Validate permissions (09-REQ-3.3, 09-REQ-3.4, 09-REQ-3.5, 09-REQ-3.E3).
-	if len(req.Permissions) == 0 {
-		return apiutil.WriteAPIError(c, http.StatusBadRequest, "permissions are required")
-	}
-	for _, p := range req.Permissions {
-		if strings.Count(p, ":") != 1 {
-			return apiutil.WriteAPIError(c, http.StatusBadRequest, fmt.Sprintf("invalid permission format: %s", p))
-		}
-		parts := strings.SplitN(p, ":", 2)
-		if !h.registry.IsValid(parts[0], parts[1]) {
-			return apiutil.WriteAPIError(c, http.StatusBadRequest, fmt.Sprintf("unknown permission: %s", p))
-		}
-	}
-
-	// Validate/default expires (09-REQ-3.6, 09-REQ-3.8, 09-REQ-3.E1, 09-REQ-3.E2).
-	expiresDays := 90
-	if req.Expires != nil {
-		expiresDays = *req.Expires
-	}
-	if expiresDays != 0 && expiresDays != 30 && expiresDays != 60 && expiresDays != 90 {
-		return apiutil.WriteAPIError(c, http.StatusBadRequest, "expires must be 0, 30, 60, or 90")
-	}
-
-	// Privilege escalation check (09-REQ-4.1, 09-REQ-4.2, 09-REQ-4.3).
+	// Privilege escalation check: a token cannot grant what it does not carry.
 	authInfo := auth.GetAuthInfo(c)
 	if authInfo != nil && authInfo.CredentialType == "pat" {
 		authPerms := make(map[string]bool, len(authInfo.Permissions))
@@ -180,7 +154,104 @@ func (h *PATHandler) createPAT(c echo.Context) error {
 		}
 	}
 
-	// Generate token_id and secret (09-REQ-2.1, 09-REQ-2.2, 09-REQ-2.E1).
+	return h.issuePAT(c, auth.GetUserID(c), req, expiresDays)
+}
+
+// createUserPAT handles POST /users/:id/tokens — an admin-level caller creates
+// a personal access token for a local user, which has no credential of its
+// own to create one with. The refusals are decided in this order: the caller
+// (403), the user (404), that it is a local user (409), that it is not
+// blocked (409), and only then the body (400).
+//
+// The privilege escalation check of POST /user/tokens does not apply: the
+// endpoint is open only to admin-level callers, which carry every permission.
+func (h *PATHandler) createUserPAT(c echo.Context) error {
+	if err := auth.RequireAdmin(c); err != nil {
+		return apiutil.WriteAPIError(c, http.StatusForbidden, "forbidden")
+	}
+
+	userID, err := resolveUserID(h.database.SqlDB, c.Param("id"))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return apiutil.WriteAPIError(c, http.StatusNotFound, "user not found")
+		}
+		return apiutil.WriteAPIError(c, http.StatusInternalServerError, "internal server error")
+	}
+
+	var provider, status string
+	err = h.database.SqlDB.QueryRowContext(c.Request().Context(),
+		`SELECT provider, status FROM users WHERE id = ?`, userID,
+	).Scan(&provider, &status)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return apiutil.WriteAPIError(c, http.StatusNotFound, "user not found")
+		}
+		return apiutil.WriteAPIError(c, http.StatusInternalServerError, "internal server error")
+	}
+
+	// A user with an OAuth identity creates their own tokens: a token an
+	// admin created for a person would let the admin act as that person.
+	if provider != localProvider {
+		return apiutil.WriteAPIError(c, http.StatusConflict, "tokens can be created only for local users")
+	}
+	if status == "blocked" {
+		return apiutil.WriteAPIError(c, http.StatusConflict, "user is blocked")
+	}
+
+	req, expiresDays, ok := h.readCreatePATRequest(c)
+	if !ok {
+		return nil // Error already written to response.
+	}
+
+	return h.issuePAT(c, userID, req, expiresDays)
+}
+
+// readCreatePATRequest decodes and validates the body both token creation
+// endpoints take, so that each mistake gets the same status and message from
+// both. It returns the request and the expiry in days, 90 when the body names
+// none.
+//
+// On failure it writes HTTP 400 to the response and returns false.
+func (h *PATHandler) readCreatePATRequest(c echo.Context) (*CreatePATRequest, int, bool) {
+	var req CreatePATRequest
+	if err := c.Bind(&req); err != nil {
+		apiutil.WriteAPIError(c, http.StatusBadRequest, "invalid request body")
+		return nil, 0, false
+	}
+
+	if req.Name == "" {
+		apiutil.WriteAPIError(c, http.StatusBadRequest, "name is required")
+		return nil, 0, false
+	}
+	if len(req.Name) > 255 {
+		apiutil.WriteAPIError(c, http.StatusBadRequest, "name must be 255 characters or fewer")
+		return nil, 0, false
+	}
+
+	if len(req.Permissions) == 0 {
+		apiutil.WriteAPIError(c, http.StatusBadRequest, "permissions are required")
+		return nil, 0, false
+	}
+	if !h.validatePermissions(c, req.Permissions, false) {
+		return nil, 0, false
+	}
+
+	expiresDays := 90
+	if req.Expires != nil {
+		expiresDays = *req.Expires
+	}
+	if expiresDays != 0 && expiresDays != 30 && expiresDays != 60 && expiresDays != 90 {
+		apiutil.WriteAPIError(c, http.StatusBadRequest, "expires must be 0, 30, 60, or 90")
+		return nil, 0, false
+	}
+
+	return &req, expiresDays, true
+}
+
+// issuePAT generates a token id and a secret, stores the token for userID
+// with only the hash of the secret, and answers HTTP 201 with the plaintext
+// token, which is not shown again.
+func (h *PATHandler) issuePAT(c echo.Context, userID string, req *CreatePATRequest, expiresDays int) error {
 	tokenID, err := generateTokenID()
 	if err != nil {
 		return apiutil.WriteAPIError(c, http.StatusInternalServerError, "internal server error")
@@ -190,11 +261,9 @@ func (h *PATHandler) createPAT(c echo.Context) error {
 		return apiutil.WriteAPIError(c, http.StatusInternalServerError, "internal server error")
 	}
 
-	// Hash secret and build full token string (09-REQ-2.3, 09-REQ-2.4).
 	secretHash := hashSecret(secret)
 	token := fmt.Sprintf("%s_pat_%s_%s", apiutil.TokenPrefix, tokenID, secret)
 
-	// Calculate timestamps (09-REQ-5.4).
 	now := time.Now().UTC()
 	createdAt := db.FormatTime(now)
 	var expiresAt *string
@@ -203,14 +272,12 @@ func (h *PATHandler) createPAT(c echo.Context) error {
 		expiresAt = &ea
 	}
 
-	// Serialize permissions to JSON for storage (09-REQ-5.3).
 	permsJSON, err := json.Marshal(req.Permissions)
 	if err != nil {
 		return apiutil.WriteAPIError(c, http.StatusInternalServerError, "internal server error")
 	}
 
 	// Store in database via transaction with retry on token_id collision.
-	userID := auth.GetUserID(c)
 	const maxRetries = 3
 	for attempt := 0; ; attempt++ {
 		err = h.database.WithTx(c.Request().Context(), func(tx *sql.Tx) error {
@@ -234,7 +301,6 @@ func (h *PATHandler) createPAT(c echo.Context) error {
 		token = fmt.Sprintf("%s_pat_%s_%s", apiutil.TokenPrefix, tokenID, secret)
 	}
 
-	// Return HTTP 201 with the one-time response (09-REQ-5.1, 09-REQ-5.2).
 	return c.JSON(http.StatusCreated, CreatePATResponse{
 		TokenID:     tokenID,
 		Name:        req.Name,

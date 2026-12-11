@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -2416,6 +2417,104 @@ func TestListUserTokens(t *testing.T) {
 	}
 	if len(tokens) != 1 {
 		t.Fatalf("len(tokens) = %d, want 1", len(tokens))
+	}
+}
+
+// TestCreateUserToken verifies that CreateUserToken sends POST to
+// /users/{user}/tokens under the mount point with the request as JSON body
+// and the Bearer credential, and returns the full token the server created.
+func TestCreateUserToken(t *testing.T) {
+	var capturedMethod, capturedPath, capturedAuth string
+	var capturedBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedMethod = r.Method
+		capturedPath = r.URL.Path
+		capturedAuth = r.Header.Get("Authorization")
+		if err := json.NewDecoder(r.Body).Decode(&capturedBody); err != nil {
+			t.Errorf("request body is not a JSON object: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(201)
+		_, _ = w.Write([]byte(`{"token":"ak_pat_t1_secret","token_id":"t1","name":"ci","permissions":["users:read"],"expires_at":"2027-01-01T00:00:00Z","created_at":"2026-10-03T00:00:00Z"}`))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, WithAPIKey("key"), WithMountPoint("/custom/v2"))
+	patFull, err := client.CreateUserToken(context.Background(), "agent-1", &CreateTokenRequest{
+		Name:        "ci",
+		Permissions: []string{"users:read"},
+	})
+	if err != nil {
+		t.Fatalf("CreateUserToken returned error: %v", err)
+	}
+	if capturedMethod != "POST" {
+		t.Errorf("method = %q, want POST", capturedMethod)
+	}
+	if capturedPath != "/custom/v2/users/agent-1/tokens" {
+		t.Errorf("path = %q, want /custom/v2/users/agent-1/tokens", capturedPath)
+	}
+	if capturedAuth != "Bearer key" {
+		t.Errorf("Authorization = %q, want %q", capturedAuth, "Bearer key")
+	}
+	wantBody := map[string]any{"name": "ci", "permissions": []any{"users:read"}}
+	if !reflect.DeepEqual(capturedBody, wantBody) {
+		t.Errorf("request body = %v, want %v", capturedBody, wantBody)
+	}
+	if patFull == nil {
+		t.Fatal("CreateUserToken returned nil")
+	}
+	if patFull.Token != "ak_pat_t1_secret" || patFull.TokenID != "t1" || patFull.Name != "ci" {
+		t.Errorf("token = %+v, want the server's token", patFull)
+	}
+	if len(patFull.Permissions) != 1 || patFull.Permissions[0] != "users:read" {
+		t.Errorf("permissions = %v, want [users:read]", patFull.Permissions)
+	}
+	if patFull.ExpiresAt == nil || !patFull.ExpiresAt.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("expires_at = %v, want 2027-01-01T00:00:00Z", patFull.ExpiresAt)
+	}
+}
+
+// TestCreateUserToken_ServerRefusal verifies that CreateUserToken returns no
+// token and an *APIError with the status and message of the server's error
+// envelope.
+func TestCreateUserToken_ServerRefusal(t *testing.T) {
+	tests := []struct {
+		code    int
+		message string
+	}{
+		{403, "forbidden"},
+		{404, "user not found"},
+		{409, "tokens can be created only for local users"},
+		{400, "name is required"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.message, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.code)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error": map[string]any{"code": tt.code, "message": tt.message},
+				})
+			}))
+			defer server.Close()
+
+			client := NewClient(server.URL, WithAPIKey("key"))
+			patFull, err := client.CreateUserToken(context.Background(), "octocat", &CreateTokenRequest{
+				Name:        "ci",
+				Permissions: []string{"users:read"},
+			})
+			if patFull != nil {
+				t.Errorf("CreateUserToken returned a token: %+v", patFull)
+			}
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("error = %v, want an *APIError", err)
+			}
+			if apiErr.Code != tt.code || apiErr.Message != tt.message {
+				t.Errorf("APIError = %d %q, want %d %q", apiErr.Code, apiErr.Message, tt.code, tt.message)
+			}
+		})
 	}
 }
 

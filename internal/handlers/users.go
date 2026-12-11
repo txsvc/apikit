@@ -107,6 +107,9 @@ type userHandlers struct {
 //   - PATCH  /user
 //   - GET    /user/orgs
 //
+// POST /users/:id/tokens is not among them: PATHandler.RegisterRoutes
+// registers it, because creating a token needs the permission registry.
+//
 // Optional hooks (UserHooks or legacy AfterUserCreate func) may be passed
 // as the last argument.
 func RegisterUserHandlers(g *echo.Group, database *sql.DB, hooks ...any) {

@@ -347,6 +347,39 @@ A local user is a user an admin created without an OAuth identity
 A local user is never an admin: `POST /users/:id/promote` answers 409
 `local users cannot be admins`.
 
+### Service accounts
+
+A service account is a caller that is not a person, such as an AI agent or
+automation. In apikit it is a local user plus a Personal Access Token an admin
+created for it with `POST /users/:id/tokens` (`akc admin tokens create`,
+`Client.CreateUserToken`). A local user has no API key and no login, so such a
+token is the only credential it has.
+
+A request that carries the token is the local user's request. Its `AuthInfo`
+holds:
+
+| Field | Value |
+|---|---|
+| `CredentialType` | `pat` |
+| `UserID` | the local user's id |
+| `TokenID` | the token's `token_id` |
+| `Permissions` | the permissions the admin granted |
+
+It is never admin-level: every endpoint that requires admin access answers 403
+`forbidden`, whatever permissions the token carries. An admin may grant any
+permission in the registry, a consuming project's own included.
+
+Two things stop a service account:
+
+- **Blocking the user** (`POST /users/:id/block`): every request with any of
+  its tokens is refused with 403 `user is blocked` until the user is unblocked.
+- **Revoking the token** (`DELETE /users/:id/tokens/:token_id`): every later
+  request with that token is refused with 401 `credential revoked`.
+
+An admin cannot create a token for a user who has an OAuth identity (409
+`tokens can be created only for local users`): a token created for a person
+would let the admin act as that person.
+
 ### Auto-promotion (admin seeding)
 
 On first boot, the operator provides `--admin-email`. When the first user logs in via OAuth and their email matches the stored `admin_email`:

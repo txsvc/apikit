@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -1212,5 +1213,46 @@ func TestUsersRunner_CreateUserRequestBody(t *testing.T) {
 				t.Errorf("request body = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestTokensRunner_CreateUserTokenRequest verifies the request the real
+// runner sends for akc admin tokens create: POST /users/<user>/tokens with
+// the body {name, permissions, expires}.
+func TestTokensRunner_CreateUserTokenRequest(t *testing.T) {
+	var method, path string
+	var got map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method, path = r.Method, r.URL.Path
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("request body is not a JSON object: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"token_id":"t1","token":"ak_pat_t1_secret"}`))
+	}))
+	defer server.Close()
+
+	runner := buildTokensRunner(NewCmdClient(server.URL, "ak_admin_s"))
+	if runner.CreateUserToken == nil {
+		t.Fatal("the tokens runner has no CreateUserToken")
+	}
+	result, err := runner.CreateUserToken(context.Background(), "agent-1", "ci", []string{"users:read", "widgets:read"}, 30)
+	if err != nil {
+		t.Fatalf("CreateUserToken returned error: %v", err)
+	}
+	if result == nil {
+		t.Error("CreateUserToken returned no result")
+	}
+	if method != http.MethodPost || path != "/api/v1/users/agent-1/tokens" {
+		t.Errorf("request = %s %s, want POST /api/v1/users/agent-1/tokens", method, path)
+	}
+	want := map[string]any{
+		"name":        "ci",
+		"permissions": []any{"users:read", "widgets:read"},
+		"expires":     float64(30),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("request body = %v, want %v", got, want)
 	}
 }

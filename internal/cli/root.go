@@ -298,6 +298,14 @@ func buildTokensRunner(c *CmdClient) *TokensRunner {
 			_, err := c.DoRequest(ctx, "DELETE", "/users/"+userID+"/tokens/"+tokenID, nil)
 			return err
 		},
+		CreateUserToken: func(ctx context.Context, userID, name string, permissions []string, expires int) (any, error) {
+			body := map[string]any{
+				"name":        name,
+				"permissions": permissions,
+				"expires":     expires,
+			}
+			return c.DoRequest(ctx, "POST", "/users/"+userID+"/tokens", body)
+		},
 	}
 }
 
