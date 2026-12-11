@@ -3,7 +3,7 @@
   "spec_id": "19",
   "spec_name": "local_user_tokens",
   "schema_version": 3,
-  "updated_at": "2026-12-11T06:00:57Z",
+  "updated_at": "2026-12-11T06:02:58Z",
   "tasks": [
     {
       "id": 1,
@@ -125,7 +125,61 @@
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-2.1",
+          "no_red": "the criterion shares the smoke check of PATH-1, which the integration task writes; this test covers it at the REST level and passes at once because the authentication middleware already authenticates any stored token as its owner and did not change",
+          "tests": [
+            {
+              "test": "./:TestLocalUserToken_ActsAsItsUserUntilRevoked",
+              "passed": {
+                "at": "2026-12-11T06:02:58Z",
+                "tree": "927f6df86b7a424ed3e680acfa6365ed50e83b40"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "no_red": "RequireAdmin already refused every personal access token before this package; the test confirms it for a token created through the new endpoint, and the middleware did not change",
+          "tests": [
+            {
+              "test": "./:TestLocalUserToken_NeverAdminLevel",
+              "passed": {
+                "at": "2026-12-11T06:02:58Z",
+                "tree": "927f6df86b7a424ed3e680acfa6365ed50e83b40"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "no_red": "the authentication middleware already refused the token of a blocked user (TestValidateCredential_AC2_BlockedUser); the test confirms it for a local user's token, and the middleware did not change",
+          "tests": [
+            {
+              "test": "./:TestLocalUserToken_RefusedWhileUserBlocked",
+              "passed": {
+                "at": "2026-12-11T06:02:58Z",
+                "tree": "927f6df86b7a424ed3e680acfa6365ed50e83b40"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "no_red": "the criterion shares the smoke check of PATH-1, which the integration task writes; DELETE /users/:id/tokens/:token_id and the refusal of a revoked token already existed and did not change",
+          "tests": [
+            {
+              "test": "./:TestLocalUserToken_ActsAsItsUserUntilRevoked",
+              "passed": {
+                "at": "2026-12-11T06:02:58Z",
+                "tree": "927f6df86b7a424ed3e680acfa6365ed50e83b40"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -491,5 +492,229 @@ func TestAuthError_TypeAliasAndSentinels(t *testing.T) {
 	}
 	if ae.Error() != "teapot" {
 		t.Errorf("ae.Error() = %q, want 'teapot'", ae.Error())
+	}
+}
+
+// localUserServer is a server as a consuming project runs it, with no
+// identity provider: MountHandlers over a real database, the authentication
+// middleware, and an admin token.
+type localUserServer struct {
+	url        string
+	adminToken string
+}
+
+// startLocalUserServer starts a localUserServer whose permission registry
+// also holds the consuming project's own permission widgets:read.
+func startLocalUserServer(t *testing.T) *localUserServer {
+	t.Helper()
+
+	database, adminToken, _, _, _, _ := setupValidationTestDB(t)
+
+	srv := apikit.NewServer(buildTestConfig(0), nil)
+	if err := srv.MountHandlers(database, apikit.Permission{Resource: "widgets", Action: "read"}); err != nil {
+		t.Fatalf("MountHandlers: %v", err)
+	}
+	// A handler of the consuming project's own, which answers with what
+	// the authentication middleware made of the request's credential.
+	srv.APIGroup().GET("/whoami", func(c echo.Context) error {
+		return c.JSON(http.StatusOK, apikit.GetAuthInfo(c))
+	})
+	ts := httptest.NewServer(srv.Echo())
+	t.Cleanup(ts.Close)
+
+	return &localUserServer{url: ts.URL + "/api/v1", adminToken: adminToken}
+}
+
+// do sends a request with a Bearer credential and returns the status and
+// the body.
+func (s *localUserServer) do(t *testing.T, method, path, credential string, body any) (int, []byte) {
+	t.Helper()
+
+	var reader *strings.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal request body: %v", err)
+		}
+		reader = strings.NewReader(string(data))
+	} else {
+		reader = strings.NewReader("")
+	}
+	req, err := http.NewRequest(method, s.url+path, reader)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+credential)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+
+	var buf strings.Builder
+	if _, err := io.Copy(&buf, resp.Body); err != nil {
+		t.Fatalf("read response body: %v", err)
+	}
+	return resp.StatusCode, []byte(buf.String())
+}
+
+// createLocalUserWithToken creates a local user and a token for it through
+// the REST endpoints, as the admin, and returns the user's id and the
+// plaintext token.
+func (s *localUserServer) createLocalUserWithToken(t *testing.T, username string, permissions []string) (string, string) {
+	t.Helper()
+
+	status, body := s.do(t, http.MethodPost, "/users", s.adminToken,
+		map[string]string{"username": username, "email": username + "@example.com"})
+	if status != http.StatusCreated {
+		t.Fatalf("create local user: status %d, body %s", status, body)
+	}
+	var user apikit.User
+	if err := json.Unmarshal(body, &user); err != nil {
+		t.Fatalf("create local user: %v", err)
+	}
+
+	status, body = s.do(t, http.MethodPost, "/users/"+user.ID+"/tokens", s.adminToken,
+		map[string]any{"name": "agent", "permissions": permissions})
+	if status != http.StatusCreated {
+		t.Fatalf("create token: status %d, body %s", status, body)
+	}
+	var token apikit.PATFull
+	if err := json.Unmarshal(body, &token); err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	return user.ID, token.Token
+}
+
+// TestLocalUserToken_ActsAsItsUserUntilRevoked verifies that a request with
+// a token an admin created is the local user's request, with the token's id
+// and permissions, and that the token stops working once the admin revokes it.
+func TestLocalUserToken_ActsAsItsUserUntilRevoked(t *testing.T) {
+	s := startLocalUserServer(t)
+	localID, token := s.createLocalUserWithToken(t, "agent-1", []string{"users:read", "widgets:read"})
+	tokenID := strings.Split(token, "_")[2]
+
+	status, body := s.do(t, http.MethodGet, "/whoami", token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /whoami: status %d, body %s", status, body)
+	}
+	var info apikit.AuthInfo
+	if err := json.Unmarshal(body, &info); err != nil {
+		t.Fatalf("GET /whoami: %v (body: %s)", err, body)
+	}
+	if info.CredentialType != "pat" || info.UserID != localID || info.TokenID != tokenID {
+		t.Errorf("AuthInfo has credential type %q, user %q, token %q; want pat, %q, %q",
+			info.CredentialType, info.UserID, info.TokenID, localID, tokenID)
+	}
+	if !reflect.DeepEqual(info.Permissions, []string{"users:read", "widgets:read"}) {
+		t.Errorf("AuthInfo permissions = %v, want [users:read widgets:read]", info.Permissions)
+	}
+
+	status, body = s.do(t, http.MethodGet, "/user", token, nil)
+	var user apikit.User
+	if err := json.Unmarshal(body, &user); err != nil || status != http.StatusOK || user.ID != localID {
+		t.Errorf("GET /user: status %d, body %s; want 200 with the local user %s", status, body, localID)
+	}
+
+	if status, body := s.do(t, http.MethodDelete, "/users/"+localID+"/tokens/"+tokenID, s.adminToken, nil); status != http.StatusNoContent {
+		t.Fatalf("revoke: status %d, want 204 (body: %s)", status, body)
+	}
+	status, body = s.do(t, http.MethodGet, "/user", token, nil)
+	assertRefused(t, "GET /user after the revoke", status, body, http.StatusUnauthorized, "credential revoked")
+}
+
+// assertRefused checks a status and the message of the error envelope.
+func assertRefused(t *testing.T, what string, status int, body []byte, wantStatus int, wantMessage string) {
+	t.Helper()
+
+	if status != wantStatus {
+		t.Errorf("%s: status = %d, want %d (body: %s)", what, status, wantStatus, body)
+		return
+	}
+	var env errEnvelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Errorf("%s: body is no error envelope: %v (body: %s)", what, err, body)
+		return
+	}
+	if env.Error.Message != wantMessage {
+		t.Errorf("%s: message = %q, want %q", what, env.Error.Message, wantMessage)
+	}
+}
+
+// TestLocalUserToken_NeverAdminLevel verifies that a token an admin created
+// for a local user is refused by every endpoint that requires admin-level
+// access, even when it carries every registered permission.
+func TestLocalUserToken_NeverAdminLevel(t *testing.T) {
+	s := startLocalUserServer(t)
+
+	everyPermission := append(auth.NewPermissionRegistry().List(), "widgets:read")
+	localID, token := s.createLocalUserWithToken(t, "agent-1", everyPermission)
+
+	requests := []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/users", nil},
+		{http.MethodPost, "/users", map[string]string{"username": "agent-2", "email": "agent-2@example.com"}},
+		{http.MethodPost, "/users/" + localID + "/tokens", map[string]any{"name": "more", "permissions": []string{"users:read"}}},
+	}
+	for _, r := range requests {
+		t.Run(r.method+" "+r.path, func(t *testing.T) {
+			status, body := s.do(t, r.method, r.path, token, r.body)
+			assertRefused(t, r.method+" "+r.path, status, body, http.StatusForbidden, "forbidden")
+		})
+	}
+
+	// Nothing was created by the refused requests.
+	status, body := s.do(t, http.MethodGet, "/users/agent-2", s.adminToken, nil)
+	assertRefused(t, "GET /users/agent-2", status, body, http.StatusNotFound, "user not found")
+	status, body = s.do(t, http.MethodGet, "/users/"+localID+"/tokens", s.adminToken, nil)
+	var tokens []apikit.PAT
+	if err := json.Unmarshal(body, &tokens); err != nil || status != http.StatusOK {
+		t.Fatalf("list tokens: status %d, err %v, body %s", status, err, body)
+	}
+	if len(tokens) != 1 {
+		t.Errorf("the local user has %d tokens, want 1", len(tokens))
+	}
+}
+
+// TestLocalUserToken_RefusedWhileUserBlocked verifies that a local user's
+// token is refused while the user is blocked and accepted again once the
+// user is unblocked.
+func TestLocalUserToken_RefusedWhileUserBlocked(t *testing.T) {
+	s := startLocalUserServer(t)
+	localID, token := s.createLocalUserWithToken(t, "agent-1", []string{"users:read"})
+
+	getOwnProfile := func(what string) (int, []byte) {
+		t.Helper()
+		status, body := s.do(t, http.MethodGet, "/user", token, nil)
+		if status == http.StatusOK {
+			var user apikit.User
+			if err := json.Unmarshal(body, &user); err != nil || user.ID != localID {
+				t.Errorf("%s: GET /user answered %s, want the local user %s", what, body, localID)
+			}
+		}
+		return status, body
+	}
+
+	if status, body := getOwnProfile("before the block"); status != http.StatusOK {
+		t.Fatalf("before the block: GET /user status = %d, want 200 (body: %s)", status, body)
+	}
+
+	if status, body := s.do(t, http.MethodPost, "/users/"+localID+"/block", s.adminToken, nil); status != http.StatusOK {
+		t.Fatalf("block: status %d, body %s", status, body)
+	}
+	status, body := getOwnProfile("while blocked")
+	assertRefused(t, "GET /user while blocked", status, body, http.StatusForbidden, "user is blocked")
+
+	if status, body := s.do(t, http.MethodPost, "/users/"+localID+"/unblock", s.adminToken, nil); status != http.StatusOK {
+		t.Fatalf("unblock: status %d, body %s", status, body)
+	}
+	if status, body := getOwnProfile("after the unblock"); status != http.StatusOK {
+		t.Errorf("after the unblock: GET /user status = %d, want 200 (body: %s)", status, body)
 	}
 }
