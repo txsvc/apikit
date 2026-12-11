@@ -1,0 +1,518 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/requirements.v3.json",
+  "spec_id": "22",
+  "spec_name": "oidc_provider",
+  "schema_version": 3,
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Configuring an OpenID Connect provider",
+      "rationale": "An operator adds the identity provider the organisation already runs by writing an entry, and a mistake in that entry is found when the server starts, not at the first login.",
+      "system": "configuration loader",
+      "criteria": [
+        {
+          "id": "REQ-1.1",
+          "pattern": "event_driven",
+          "condition": "a configuration holds an [[oauth.providers]] entry with type = \"oidc\", a name of 1 to 32 characters of a-z, 0-9, - and _ that starts with a letter and is not github, google or local, a client_id, a client_secret, and either an issuer or all of authorize_url, token_url and userinfo_url, each of them https or http on localhost or 127.0.0.1",
+          "action": "load the configuration and keep the entry's type, issuer and URLs, with require_verified_email true when the key is left out and false when it is written false",
+          "contract": "config.Load returns the configuration and no error; several oidc entries with different names load beside github and google entries",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "a config.toml in a temporary directory that XDG_CONFIG_HOME names, as the existing tests of the file write theirs"
+            ],
+            "pseudocode": "in internal/oauth/config_test.go beside TestConfig_OAuthProviderUnmarshal, a table over entries with type = 'oidc': {name 'keycloak', issuer 'https://sso.example.com/realms/fleet'}; {name 'corp-sso_2', the three URLs https, no issuer}; {issuer and authorize_url both}; {issuer 'http://localhost:8080/realms/x'}; {issuer 'http://127.0.0.1:9000'}; {require_verified_email = false}; {a 32 character name}: cfg, err = config.Load(); assert err == nil; assert the entry's Type == 'oidc', Issuer and URLs as written; assert RequireVerifiedEmail is absent or true when left out and false when written false; and one configuration with github, google and two oidc entries: assert err == nil and len(cfg.OAuth.Providers) == 4"
+          }
+        },
+        {
+          "id": "REQ-1.2",
+          "pattern": "ubiquitous",
+          "action": "for any configuration whose provider entries have no type key and are named github or google, load it as before this change and pick the implementation by the name",
+          "contract": "config.Load returns no error; BuildRegistryFromConfig registers the github and google providers for those entries",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "the existing tests of internal/oauth/config_test.go (TestConfig_OAuthProviderUnmarshal, TestConfig_OAuthProvidersEmpty, TestConfig_OAuthProviderDuplicateNames, TestConfig_OAuthProviderReservedName) and of internal/oauth/registry_test.go (TestBuildRegistryFromConfig_GitHub) stay green unchanged; and in config_test.go: a configuration with a github entry and a google entry, no type key, the google entry with http://example.com URLs: assert it loads, since the scheme rule is for oidc entries only"
+          }
+        },
+        {
+          "id": "REQ-1.3",
+          "pattern": "unwanted",
+          "condition": "an entry's type is written and is not \"oidc\"",
+          "action": "refuse to load the configuration",
+          "contract": "config.Load returns an error whose message begins with oauth.providers[<index>] (<name>): and names the key type; the server does not start",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/oauth/config_test.go beside TestConfig_OAuthProviderReservedName, a table over one faulty entry each -> the key the message must name: {type 'saml'} -> 'type'; {type 'OIDC'} -> 'type'; {no type, name 'keycloak'} -> message contains 'unknown provider: keycloak'; {oidc, name 'Keycloak'}, {oidc, name '1sso'}, {oidc, name 'a b'}, {oidc, a 33 character name}, {oidc, name 'github'}, {oidc, name 'google'} -> 'name'; {oidc, name 'local'} -> refused; {oidc, no issuer, only authorize_url and token_url} -> 'issuer'; {oidc, issuer 'not a url'}, {oidc, issuer 'http://sso.example.com'}, {oidc, issuer 'ftp://localhost/x'} -> 'issuer'; {oidc, token_url 'http://sso.example.com/token'} -> 'token_url'; {oidc, userinfo_url '/userinfo'} -> 'userinfo_url'; {oidc, authorize_url 'http://10.0.0.1/auth'} -> 'authorize_url'; {name github, issuer set, no type} -> 'issuer'; {name google, require_verified_email = false, no type} -> 'require_verified_email'; {two oidc entries named 'sso'} -> duplicate: _, err = config.Load(); assert err != nil; assert err's message contains 'oauth.providers[' and the key"
+          }
+        },
+        {
+          "id": "REQ-1.4",
+          "pattern": "unwanted",
+          "condition": "an entry has no type and a name that is neither github nor google",
+          "action": "refuse to load the configuration",
+          "contract": "config.Load returns an error whose message contains `unknown provider: <name>`",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        },
+        {
+          "id": "REQ-1.5",
+          "pattern": "unwanted",
+          "condition": "an entry with type = \"oidc\" has a name that is empty, longer than 32 characters, does not start with a letter, holds a character outside a-z, 0-9, - and _, or is github, google or local",
+          "action": "refuse to load the configuration",
+          "contract": "config.Load returns an error that names the entry and the key name",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        },
+        {
+          "id": "REQ-1.6",
+          "pattern": "unwanted",
+          "condition": "an entry with type = \"oidc\" has no issuer and lacks at least one of authorize_url, token_url and userinfo_url",
+          "action": "refuse to load the configuration",
+          "contract": "config.Load returns an error that names the entry and says that issuer or all three URLs are required",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        },
+        {
+          "id": "REQ-1.7",
+          "pattern": "unwanted",
+          "condition": "an entry with type = \"oidc\" has an issuer, authorize_url, token_url or userinfo_url that is not an absolute URL with a host, or whose scheme is neither https nor http on the host localhost or 127.0.0.1",
+          "action": "refuse to load the configuration",
+          "contract": "config.Load returns an error that names the entry and the key of the refused value",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        },
+        {
+          "id": "REQ-1.8",
+          "pattern": "unwanted",
+          "condition": "an entry without type = \"oidc\" writes the key issuer or the key require_verified_email",
+          "action": "refuse to load the configuration",
+          "contract": "config.Load returns an error that names the entry and the key",
+          "check": {
+            "same_as": "REQ-1.3"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-2",
+      "title": "Reading the provider's discovery document",
+      "rationale": "A service that cannot start because its identity provider is down also locks out every caller with an API key or a token, who needs no provider.",
+      "system": "server",
+      "criteria": [
+        {
+          "id": "REQ-2.1",
+          "pattern": "event_driven",
+          "condition": "the server starts with an oidc entry whose issuer has to supply at least one endpoint, and GET <issuer>/.well-known/openid-configuration answers within 10 s with status 200 and a JSON document whose issuer equals the configured one, a trailing / aside, and which holds every endpoint the entry did not write, each https or http on localhost or 127.0.0.1",
+          "action": "make the provider ready with the endpoints of the document, an endpoint written in the entry winning over the discovered one",
+          "contract": "GET /auth/providers lists the provider with its name and an authorize_url built on the authorization endpoint; the document is not requested again while the server runs",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "an httptest server playing the provider; http://127.0.0.1 passes the scheme rule"
+            ],
+            "pseudocode": "in a new internal/oauth/oidc_test.go: an httptest server answers GET /.well-known/openid-configuration with {issuer, authorization_endpoint, token_endpoint, userinfo_endpoint} and counts its requests; registry = BuildRegistryFromConfig([{Type 'oidc', Name 'sso', Issuer idp.URL, ...}], client); mount RegisterOAuthHandlers on Echo; r = GET /auth/providers; assert it lists 'sso' whose authorize_url starts with the document's authorization_endpoint; a table over {issuer configured with a trailing '/', document's issuer with one, an entry that writes authorize_url itself}: assert ready, and for the last that authorize_url starts with the written URL; assert the document was requested once and with a path ending /.well-known/openid-configuration"
+          }
+        },
+        {
+          "id": "REQ-2.2",
+          "pattern": "optional",
+          "condition": "an oidc entry writes all of authorize_url, token_url and userinfo_url, with or without an issuer",
+          "action": "read no discovery document for that entry and make the provider ready at once",
+          "contract": "the provider is listed by GET /auth/providers from the start; no request reaches the issuer",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/oauth/oidc_test.go, a table over {the three URLs and no issuer; the three URLs and an issuer whose server counts requests}: build the registry; assert GET /auth/providers lists the provider; assert the issuer's server received 0 requests"
+          }
+        },
+        {
+          "id": "REQ-2.3",
+          "pattern": "unwanted",
+          "condition": "the discovery document of an oidc entry cannot be used when the server starts: the provider is unreachable or does not answer within 10 s, the status is not 200, the body is not JSON, the document names another issuer, or it lacks a needed endpoint or gives one with a scheme that is not allowed",
+          "action": "start all the same, log the provider's name and the reason at warning level, and treat the provider as not ready",
+          "contract": "Server.MountHandlers returns no error and every request that does not involve the provider is served; the log says which of the cases it was; the documents of several providers are read at the same time, so the start waits at most about 10 s",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "the log captured from the logger the registry is given"
+            ],
+            "pseudocode": "in internal/oauth/oidc_test.go, a table over the provider's answer -> the word the log must carry: {server closed} ; {answers after the timeout, with the timeout shortened for the test}; {status 500}; {body 'not json'}; {issuer 'https://other.example.com'}; {no token_endpoint} -> 'token_endpoint'; {userinfo_endpoint 'http://sso.example.com/u'} -> 'userinfo_endpoint': registry, err = BuildRegistryFromConfig([github entry, oidc entry], client); assert err == nil; assert GET /auth/providers lists github and not the oidc provider; assert the captured log has one warning that names the provider and tells the case apart from the others; and in server_test.go beside TestMountHandlers_InvalidPermissionReturnsError: apikit.NewServer with such an entry whose issuer is a closed port; assert MountHandlers returns nil and GET /api/v1/users with the admin token answers 200"
+          }
+        },
+        {
+          "id": "REQ-2.4",
+          "pattern": "state_driven",
+          "condition": "a configured oidc provider is not ready",
+          "action": "leave the provider out of the answer of GET /auth/providers and send that answer with Cache-Control: no-store",
+          "contract": "HTTP 200 with the ready providers only; Cache-Control is no-store while any configured provider is not ready and public, max-age=300 otherwise",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/oauth/oidc_test.go: registry with a github entry and an oidc entry whose issuer is down: r = GET /auth/providers; assert the names == ['github']; assert r.header['Cache-Control'] == 'no-store'; then with every provider ready: assert Cache-Control == 'public, max-age=300', as TestIntegration_ProvidersCacheControl in integration_test.go asserts today"
+          }
+        },
+        {
+          "id": "REQ-2.5",
+          "pattern": "unwanted",
+          "condition": "POST /auth/callback names a configured oidc provider that is not ready, also after the read this request may start",
+          "action": "refuse the login without calling the provider's token endpoint and without creating or changing a user",
+          "contract": "HTTP 503 with body {\"error\": {\"code\": 503, \"message\": \"provider unavailable: <name>\"}}; the users table is unchanged; a provider that is not configured is still answered with 400",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "an oidc entry whose discovery document cannot be read"
+            ],
+            "pseudocode": "in internal/oauth/oidc_test.go beside the tests above, against a real database as openTestDB of integration_test.go opens it: r = POST /auth/callback {provider: 'sso', code: 'c', redirect_uri: 'http://127.0.0.1:5000/callback'}; assert r.status == 503; assert r.json.error.code == 503 and r.json.error.message == 'provider unavailable: sso'; assert count(users) == 0; assert the token endpoint received no request; and POST with provider 'nope': assert 400 'unknown provider: nope', as today"
+          }
+        },
+        {
+          "id": "REQ-2.6",
+          "pattern": "event_driven",
+          "condition": "a request lists the providers or names a provider that is not ready, and at least 30 s have passed since the start of that provider's last read",
+          "action": "read the discovery document again, and when it is accepted make the provider ready from that request on and never read the document again",
+          "contract": "the request that read an accepted document already sees the provider as ready: GET /auth/providers lists it and POST /auth/callback goes on to the code exchange; afterwards no request reaches the discovery document until the server restarts",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "the registry's clock and its timeout replaced through the hook the implementation gives its tests"
+            ],
+            "pseudocode": "in internal/oauth/oidc_test.go, with a clock the test advances and a provider server that fails until the test switches it on: build the registry (read 1 fails); GET /auth/providers at +5 s: assert not listed and reads == 1; switch the provider on; GET at +29 s: assert not listed and reads == 1; GET at +31 s: assert listed and reads == 2; POST /auth/callback for it: assert the status is not 503; GET at +120 s and +600 s: assert reads == 2; and for the callback as trigger: a second registry, provider on, POST /auth/callback at +31 s: assert reads == 2 and the status is not 503"
+          }
+        },
+        {
+          "id": "REQ-2.7",
+          "pattern": "unwanted",
+          "condition": "a request lists the providers or names a provider that is not ready, and less than 30 s have passed since the start of that provider's last read, or a read of it is running",
+          "action": "read nothing and treat the provider as not ready",
+          "contract": "no request reaches the provider; GET /auth/providers leaves it out and POST /auth/callback answers 503",
+          "check": {
+            "same_as": "REQ-2.6"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-3",
+      "title": "Logging in through an OpenID Connect provider",
+      "rationale": "A person logs in as through GitHub; only what is read from the provider differs.",
+      "system": "server",
+      "criteria": [
+        {
+          "id": "REQ-3.1",
+          "pattern": "event_driven",
+          "condition": "the authorization URL of a ready oidc provider is built for a state and a redirect address",
+          "action": "return the provider's authorization endpoint with the query parameters client_id, response_type=code, scope=openid email profile, state and redirect_uri, keeping the parameters the endpoint already carries",
+          "contract": "a URL on the authorization endpoint with exactly these five parameters added; GET /auth/providers lists the provider with its name and the URL built for an empty state and redirect address",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/oauth/oidc_test.go, as TestGoogle_AuthorizeURL in google_test.go does for google: u = provider.AuthorizeURL('st', 'http://127.0.0.1:5000/callback'); assert the query has client_id == the entry's, response_type == 'code', scope == 'openid email profile', state == 'st', redirect_uri as given; with an endpoint '.../auth?kc_idp_hint=x': assert kc_idp_hint is kept; assert provider.Name() == the entry's name"
+          }
+        },
+        {
+          "id": "REQ-3.2",
+          "pattern": "event_driven",
+          "condition": "POST /auth/callback names a ready oidc provider, the code exchange succeeds, and the userinfo answer holds a sub, an email and email_verified true",
+          "action": "exchange the code at the token endpoint with client_id, client_secret, code, redirect_uri and grant_type=authorization_code in the form body, read the userinfo endpoint with the access token as bearer token, find the user by (provider, provider_id) or create it, and answer with the user and a new API key",
+          "contract": "HTTP 200 with {user, api_key}; the user's provider is the entry's name, its provider_id the sub, its email the email; a second login with the same sub returns the same user with a new key",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "an httptest server playing the provider: POST /token answers {access_token: 'at-1'}, GET /userinfo answers {sub: 'sub-1', email: 'ada@example.com', email_verified: true, preferred_username: 'ada'}"
+            ],
+            "pseudocode": "in internal/oauth/oidc_test.go, with the registry built from an oidc entry, RegisterOAuthHandlers and a real database: r = POST /auth/callback {provider: 'sso', code: 'c1', redirect_uri: 'http://127.0.0.1:5000/callback'}; assert r.status == 200; assert r.json.user.provider == 'sso', .provider_id == 'sub-1', .email == 'ada@example.com', .username == 'ada'; assert r.json.api_key.key != ''; assert the token request was a POST with Content-Type application/x-www-form-urlencoded whose form holds client_id, client_secret, code == 'c1', redirect_uri and grant_type == 'authorization_code' and no Authorization header; assert the userinfo request carried 'Bearer at-1'; POST again with a new code: assert the same user id and a different key; with users.status = 'blocked': assert 403 as TestSmoke_BlockedUserRejection asserts for github"
+          }
+        },
+        {
+          "id": "REQ-3.3",
+          "pattern": "ubiquitous",
+          "action": "for any userinfo answer, take the username from preferred_username, or from name when that is empty or absent, and give no username when both are, so that the callback's existing fallback <provider>-<provider_id> applies",
+          "contract": "UserInfo.Username is preferred_username, else name, else empty; the stored username of a user with neither claim is <provider>-<sub>",
+          "check": {
+            "kind": "unit",
+            "pseudocode": "in internal/oauth/oidc_test.go, a table over the userinfo answer -> UserInfo.Username: {preferred_username 'ada', name 'Ada L'} -> 'ada'; {preferred_username '', name 'Ada L'} -> 'Ada L'; {name 'Ada L'} -> 'Ada L'; {neither} -> '': info, err = provider.UserInfo(ctx, 'at'); assert err == nil; assert info.Username; assert info.ProviderID == sub and info.Email == email; and through POST /auth/callback for the last case: assert r.json.user.username == 'sso-sub-1'"
+          }
+        },
+        {
+          "id": "REQ-3.4",
+          "pattern": "unwanted",
+          "condition": "the code exchange at an oidc provider's token endpoint fails: a status outside 2xx, an answer with an error field, or an answer without an access token",
+          "action": "refuse the login and create or change no user",
+          "contract": "HTTP 401 with the message `authorization code exchange failed`, as for every provider today; the users and api_keys tables are unchanged",
+          "check": {
+            "kind": "integration",
+            "setup": [
+              "a real database with no user",
+              "the provider played by an httptest server"
+            ],
+            "pseudocode": "in internal/oauth/oidc_test.go, a table over the provider's answers -> (status, message): {token endpoint 400}, {token answer {error: 'invalid_grant'}}, {token answer without access_token} -> (401, 'authorization code exchange failed'); {userinfo 500}, {userinfo not JSON}, {userinfo without sub}, {sub is a number}, {userinfo without email} -> (502, 'failed to retrieve user info from provider'); {email_verified absent}, {email_verified false}, {email_verified 'true' as a string} with require_verified_email left out -> (502, 'email not verified by provider'): r = POST /auth/callback; assert r.status and r.json.error.message; assert count(users) == 0 and count(api_keys) == 0"
+          }
+        },
+        {
+          "id": "REQ-3.5",
+          "pattern": "unwanted",
+          "condition": "the userinfo call of an oidc provider fails, its answer is not JSON, or the answer has no sub that is a non-empty string, or no email",
+          "action": "refuse the login and create or change no user",
+          "contract": "HTTP 502 with the message `failed to retrieve user info from provider`; the users and api_keys tables are unchanged",
+          "check": {
+            "same_as": "REQ-3.4"
+          }
+        },
+        {
+          "id": "REQ-3.6",
+          "pattern": "unwanted",
+          "condition": "require_verified_email of the entry is true or left out, and email_verified in the userinfo answer is absent or anything but the JSON boolean true",
+          "action": "refuse the login and create or change no user",
+          "contract": "HTTP 502 with the message `email not verified by provider`; the users and api_keys tables are unchanged",
+          "check": {
+            "same_as": "REQ-3.4"
+          }
+        },
+        {
+          "id": "REQ-3.7",
+          "pattern": "optional",
+          "condition": "the entry says require_verified_email = false",
+          "action": "accept the email whatever email_verified says and complete the login",
+          "contract": "HTTP 200 with the user and an API key for an email that is unverified or whose verification is not reported; a missing email is still refused with 502",
+          "check": {
+            "kind": "integration",
+            "pseudocode": "in internal/oauth/oidc_test.go beside the table above, with RequireVerifiedEmail false, a table over email_verified {absent, false, 'false', true}: r = POST /auth/callback; assert r.status == 200 and r.json.user.email == the provider's email; and with the email left out: assert 502, since an email is required either way"
+          }
+        }
+      ]
+    },
+    {
+      "id": "REQ-4",
+      "title": "Choosing the provider in the CLI",
+      "rationale": "A project with one Keycloak should not have to teach every user a flag, and the default for today's servers must not change.",
+      "system": "CLI",
+      "criteria": [
+        {
+          "id": "REQ-4.1",
+          "pattern": "event_driven",
+          "condition": "login runs without --provider and GET /auth/providers lists exactly one provider",
+          "action": "log in through that provider, whatever its name",
+          "contract": "exit code 0; the code exchange names the listed provider; a CLI built on apikit's command tree with apikit.LoginCmd behaves the same",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "the config directory of setupCATestEnv in internal/cli/tls_test.go"
+            ],
+            "pseudocode": "in internal/cli/login_test.go beside TestRunLogin_CallsGetProviders and TestRunLogin_SuccessFlow, with the browser opener stubbed to call the callback (stubLoginBrowser) and a server that records the provider named in POST /api/v1/auth/callback, a table over (providers listed, --provider) -> provider used: (['keycloak'], none) -> 'keycloak'; (['google'], none) -> 'google'; (['github'], none) -> 'github'; (['github', 'keycloak'], none) -> 'github'; (['keycloak', 'github', 'google'], none) -> 'github'; (['github', 'keycloak'], 'keycloak') -> 'keycloak'; (['keycloak'], 'keycloak') -> 'keycloak': run 'login --endpoint-url ts.URL' on the root command; assert no error; assert the exchange named the provider; assert the browser was opened with that provider's authorize_url; assert config.toml holds the new key"
+          }
+        },
+        {
+          "id": "REQ-4.2",
+          "pattern": "event_driven",
+          "condition": "login runs without --provider and GET /auth/providers lists several providers, github among them",
+          "action": "log in through github, as before this change",
+          "contract": "exit code 0; the code exchange names github",
+          "check": {
+            "same_as": "REQ-4.1"
+          }
+        },
+        {
+          "id": "REQ-4.3",
+          "pattern": "event_driven",
+          "condition": "login runs with --provider <name> and GET /auth/providers lists that name",
+          "action": "log in through the named provider, however many are listed",
+          "contract": "exit code 0; the code exchange names <name>",
+          "check": {
+            "same_as": "REQ-4.1"
+          }
+        },
+        {
+          "id": "REQ-4.4",
+          "pattern": "unwanted",
+          "condition": "login runs without --provider and GET /auth/providers lists several providers, none of them github",
+          "action": "fail the login before the browser is opened and leave config.toml as it was",
+          "contract": "exit code 2 with the message `--provider is required: <names>`, the names sorted and separated by `, `; no browser is opened and no code is exchanged",
+          "check": {
+            "kind": "unit",
+            "setup": [
+              "a config.toml with known content"
+            ],
+            "pseudocode": "in internal/cli/login_test.go beside TestRunLogin_ProviderNotFound, a table over (providers listed, --provider) -> message: (['keycloak', 'google'], none) -> '--provider is required: google, keycloak'; (['zeta', 'alpha', 'mid'], none) -> '--provider is required: alpha, mid, zeta'; ([], none) -> \"provider 'github' not found\"; (['keycloak'], 'github') -> \"provider 'github' not found\"; (['github', 'keycloak'], 'gitlab') -> \"provider 'gitlab' not found\": err = run 'login --endpoint-url ts.URL ...' on the root command; assert ExitCode(err) == 2; assert err's message == the message; assert the browser opener was not called; assert no POST /api/v1/auth/callback reached the server; assert config.toml is unchanged"
+          }
+        },
+        {
+          "id": "REQ-4.5",
+          "pattern": "unwanted",
+          "condition": "login runs with --provider naming a provider that is not listed, or without --provider while no provider is listed",
+          "action": "fail the login before the browser is opened and leave config.toml as it was",
+          "contract": "exit code 2 with the message `provider '<name>' not found`, <name> being the flag's value, or github when there is no flag",
+          "check": {
+            "same_as": "REQ-4.4"
+          }
+        }
+      ]
+    }
+  ],
+  "execution_paths": [
+    {
+      "id": "PATH-1",
+      "title": "A person logs in through the organisation's OpenID Connect provider with akc login",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "writes one [[oauth.providers]] entry with type = \"oidc\", a name, the realm's issuer, a client id and a client secret, and starts the server"
+        },
+        {
+          "actor": "server",
+          "action": "loads the configuration, reads the discovery document of the issuer and makes the provider ready"
+        },
+        {
+          "actor": "person",
+          "action": "runs akc login --endpoint-url <server> with no --provider"
+        },
+        {
+          "actor": "CLI",
+          "action": "reads GET /auth/providers, finds one provider and opens its authorization URL in the browser"
+        },
+        {
+          "actor": "provider",
+          "action": "authenticates the person and redirects to the CLI's loopback address with a code"
+        },
+        {
+          "actor": "CLI",
+          "action": "posts the code to POST /auth/callback with the provider's name"
+        },
+        {
+          "actor": "server",
+          "action": "exchanges the code at the token endpoint, reads the userinfo endpoint, creates the user and answers with the user and an API key"
+        },
+        {
+          "actor": "CLI",
+          "action": "stores the key in config.toml and prints the user"
+        },
+        {
+          "actor": "person",
+          "action": "runs akc user show and sees a user whose provider is the entry's name"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "config.Load on a config.toml on disk",
+          "apikit.Server with MountHandlers and a SQLite database opened with apikit.OpenDatabase",
+          "the provider registry with the oidc provider and its discovery read over HTTP",
+          "the root command with apikit.LoginCmd and apikit.UserCmd, its config.toml on disk"
+        ],
+        "setup": [
+          "an httptest server playing the provider: the discovery document, a token endpoint that answers one access token for the code it handed out, a userinfo endpoint answering {sub, email, email_verified: true, preferred_username}",
+          "a config.toml for the server with that one oidc entry named keycloak, its issuer the provider's URL",
+          "the browser replaced by a function that calls the redirect address with the code, as stubLoginBrowser in internal/cli/login_test.go does; a test of package cli_test reaches it through an export in an export_test.go"
+        ],
+        "end_state": [
+          "akc login exits 0 without --provider and config.toml holds the endpoint, the user's id and an API key",
+          "akc user show prints a user with provider keycloak, provider_id the sub and username the preferred_username",
+          "the users table holds exactly that one user"
+        ],
+        "pseudocode": "a new test in internal/cli/admin_smoke_test.go (package cli_test, which imports apikit): cfg = apikit.LoadConfig() with XDG_CONFIG_HOME naming the directory of the server's config.toml; srv = apikit.NewServer(cfg, nil); srv.MountHandlers(db); ts = httptest.NewServer(srv.Echo()); run root 'login --endpoint-url ts.URL'; assert no error; out = run root 'user show'; assert json(out).provider == 'keycloak' and .provider_id == sub and .username == 'ada'; assert count(users) == 1"
+      }
+    },
+    {
+      "id": "PATH-2",
+      "title": "The provider is down when the server starts and comes back",
+      "steps": [
+        {
+          "actor": "operator",
+          "action": "starts the server while the provider named by an oidc entry does not answer"
+        },
+        {
+          "actor": "server",
+          "action": "starts, logs that the discovery document could not be read, and serves requests"
+        },
+        {
+          "actor": "person",
+          "action": "calls an endpoint with an API key and gets the usual answer"
+        },
+        {
+          "actor": "CLI",
+          "action": "asks GET /auth/providers and does not find the provider"
+        },
+        {
+          "actor": "server",
+          "action": "answers POST /auth/callback for the provider with 503 provider unavailable"
+        },
+        {
+          "actor": "provider",
+          "action": "comes back"
+        },
+        {
+          "actor": "server",
+          "action": "reads the discovery document at the next request for the provider after 30 s and lists the provider"
+        },
+        {
+          "actor": "person",
+          "action": "logs in through the provider"
+        }
+      ],
+      "smoke": {
+        "real_components": [
+          "the registry built by BuildRegistryFromConfig with the oidc provider",
+          "RegisterOAuthHandlers on an Echo instance",
+          "a SQLite database",
+          "the HTTP calls to the provider's discovery, token and userinfo endpoints"
+        ],
+        "setup": [
+          "an httptest server playing the provider that answers 500 to everything until the test switches it on",
+          "a github entry beside the oidc entry",
+          "the registry's clock advanced by the test instead of waiting 30 s"
+        ],
+        "end_state": [
+          "while the provider is down: GET /auth/providers lists github alone, POST /auth/callback for the oidc provider answers 503 with provider unavailable: <name>, and the users table is empty",
+          "after it is back and the clock passed 30 s: GET /auth/providers lists both providers and POST /auth/callback creates the user with the entry's name as provider",
+          "the discovery document was requested exactly twice"
+        ],
+        "pseudocode": "a new test in internal/oauth/smoke_test.go beside TestSmoke_ServerStartupConfigRegistration and TestSmoke_NewUserCallback: registry, err = BuildRegistryFromConfig(entries, client); assert err == nil; assert names(GET /auth/providers) == ['github']; assert POST /auth/callback {provider: 'sso', ...}.status == 503; switch the provider on; advance the clock 31 s; assert names(GET /auth/providers) == ['github', 'sso']; r = POST /auth/callback; assert r.status == 200 and r.json.user.provider == 'sso'; assert discovery requests == 2"
+      }
+    }
+  ],
+  "external_apis": [
+    {
+      "package": "github.com/txsvc/apikit/internal/oauth",
+      "version": "v0.5.0",
+      "verified": true,
+      "symbols": [
+        {
+          "name": "Provider",
+          "import_path": "github.com/txsvc/apikit/internal/oauth",
+          "signature": "type Provider interface { Name() string; AuthorizeURL(state, redirectURI string) string; Exchange(ctx context.Context, code, redirectURI string) (string, error); UserInfo(ctx context.Context, accessToken string) (*UserInfo, error) }"
+        },
+        {
+          "name": "UserInfo",
+          "import_path": "github.com/txsvc/apikit/internal/oauth",
+          "signature": "type UserInfo struct { Username string; Email string; ProviderID string }"
+        },
+        {
+          "name": "BuildRegistryFromConfig",
+          "import_path": "github.com/txsvc/apikit/internal/oauth",
+          "signature": "func BuildRegistryFromConfig(providers []ProviderConfig, client *http.Client) (*Registry, error)"
+        },
+        {
+          "name": "RegisterOAuthHandlers",
+          "import_path": "github.com/txsvc/apikit/internal/oauth",
+          "signature": "func RegisterOAuthHandlers(group *echo.Group, registry *Registry, database *db.DB, externalURL string, hooks ...func(ctx context.Context, tx *sql.Tx, userID, username, email string) error)"
+        }
+      ]
+    },
+    {
+      "package": "Keycloak OpenID Connect endpoints",
+      "version": "Red Hat build of Keycloak, version not read",
+      "verified": false,
+      "symbols": [
+        {
+          "name": "userinfo email_verified",
+          "import_path": "<issuer>/protocol/openid-connect/userinfo",
+          "signature": "GET with Authorization: Bearer <access token> answers JSON with sub, email, email_verified (boolean), preferred_username and name when the scopes openid email profile were granted"
+        },
+        {
+          "name": "loopback redirect address",
+          "import_path": "Keycloak client setting Valid redirect URIs",
+          "signature": "a client can allow http://127.0.0.1:*/callback, a redirect address on the loopback interface with any port"
+        }
+      ]
+    }
+  ]
+}
