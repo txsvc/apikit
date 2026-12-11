@@ -1247,6 +1247,10 @@ var caTestAPI = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"widgets":["gear"]}`))
 	case "GET /version":
 		_, _ = w.Write([]byte(`{"go_version":"go1.27","build_time":"t","commit":"c","mount_point":"/api/v1"}`))
+	case "GET /api/v1/auth/providers":
+		_, _ = w.Write([]byte(`[{"name":"github","authorize_url":"https://provider.test/authorize?client_id=abc"}]`))
+	case "POST /api/v1/auth/callback":
+		_, _ = w.Write([]byte(`{"user":{"id":"u1","username":"alice"},"api_key":{"key":"ak_new_secret","key_id":"new"}}`))
 	default:
 		http.NotFound(w, r)
 	}

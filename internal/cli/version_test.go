@@ -395,3 +395,101 @@ func TestVersionCmdContextDeadline(t *testing.T) {
 		t.Errorf("stderr should contain a warning when server hangs beyond deadline, got: %q", stderr)
 	}
 }
+
+// TestVersionCmd_TrustsTheCAFile verifies that version fetches the server's
+// version from a server whose certificate a CA of the CA file signed, with
+// no warning.
+func TestVersionCmd_TrustsTheCAFile(t *testing.T) {
+	setupCATestEnv(t)
+	srv := startTLSTestServer(t, caTestAPI)
+
+	stdout, stderr, err := runCLITree(t, nil, "version", "--endpoint-url", srv.URL, "--ca-file", srv.caFile)
+	if err != nil {
+		t.Fatalf("version failed: %v", err)
+	}
+
+	var out versionOutputJSON
+	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+		t.Fatalf("stdout is not the version object: %v\nstdout: %s", err, stdout)
+	}
+	if out.ServerVersion == nil || out.ServerVersion.Commit != "c" || out.ServerVersion.MountPoint != "/api/v1" {
+		t.Errorf("server_version = %+v, want the server's answer", out.ServerVersion)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Errorf("stderr = %q, want no warning", stderr)
+	}
+}
+
+// TestVersionCmd_CAFileOrCertificateFaultIsAWarning verifies that version,
+// with a CA file that cannot be used or against a server whose certificate
+// is not trusted, still prints the CLI's own version and exits 0: it leaves
+// server_version out and writes a warning with the failure's message to
+// stderr. With an unusable CA file it opens no connection.
+func TestVersionCmd_CAFileOrCertificateFaultIsAWarning(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.pem")
+	empty := writeTestFile(t, dir, "empty.pem", nil)
+
+	faults := []struct {
+		name string
+		args []string
+		// want returns the text stderr must contain.
+		want func(endpoint string) string
+		// noConnection says that the server must see no connection.
+		noConnection bool
+	}{
+		{
+			name:         "missing CA file",
+			args:         []string{"--ca-file", missing},
+			want:         func(string) string { return "cannot read CA file " + missing },
+			noConnection: true,
+		},
+		{
+			name:         "CA file without a certificate",
+			args:         []string{"--ca-file", empty},
+			want:         func(string) string { return "CA file " + empty + " contains no PEM certificate" },
+			noConnection: true,
+		},
+		{
+			name: "no CA file, certificate not trusted",
+			want: func(endpoint string) string { return "server certificate is not trusted: " + endpoint },
+		},
+	}
+
+	for _, fault := range faults {
+		t.Run(fault.name, func(t *testing.T) {
+			setupCATestEnv(t)
+			srv := startTLSTestServer(t, caTestAPI)
+
+			args := append([]string{"version", "--endpoint-url", srv.URL}, fault.args...)
+			stdout, stderr, err := runCLITree(t, nil, args...)
+			if err != nil {
+				t.Fatalf("version failed: %v", err)
+			}
+
+			var raw map[string]any
+			if err := json.Unmarshal([]byte(stdout), &raw); err != nil {
+				t.Fatalf("stdout is not the version object: %v\nstdout: %s", err, stdout)
+			}
+			for _, key := range []string{"cli_version", "build", "prefix"} {
+				if _, ok := raw[key]; !ok {
+					t.Errorf("stdout has no %s: %s", key, stdout)
+				}
+			}
+			if _, ok := raw["server_version"]; ok {
+				t.Errorf("stdout has server_version: %s", stdout)
+			}
+			if want := fault.want(srv.URL); !strings.Contains(stderr, "warning: ") || !strings.Contains(stderr, want) {
+				t.Errorf("stderr = %q, want a warning that contains %q", stderr, want)
+			}
+			if fault.noConnection {
+				if n := srv.conns.Load(); n != 0 {
+					t.Errorf("the server accepted %d connections, want 0", n)
+				}
+			}
+			if got := srv.requests(); len(got) != 0 {
+				t.Errorf("requests reached the handler: %v", got)
+			}
+		})
+	}
+}

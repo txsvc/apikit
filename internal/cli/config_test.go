@@ -127,6 +127,7 @@ func TestCLIConfigTOMLRoundTrip(t *testing.T) {
 		EndpointURL: "e",
 		UserID:      "u",
 		APIKey:      "k",
+		CAFile:      "/etc/fleet/ca.pem",
 	}
 
 	var buf bytes.Buffer
@@ -158,6 +159,25 @@ func TestCLIConfigTOMLRoundTrip(t *testing.T) {
 	}
 	if decoded.APIKey != "k" {
 		t.Errorf("APIKey after round-trip = %q, want %q", decoded.APIKey, "k")
+	}
+	if !strings.Contains(encoded, `ca_file = "/etc/fleet/ca.pem"`) {
+		t.Errorf("TOML output should contain ca_file = \"/etc/fleet/ca.pem\", got:\n%s", encoded)
+	}
+	if decoded.CAFile != "/etc/fleet/ca.pem" {
+		t.Errorf("CAFile after round-trip = %q, want %q", decoded.CAFile, "/etc/fleet/ca.pem")
+	}
+
+	// The same through the file: SaveConfig then LoadConfig keeps ca_file.
+	dir := t.TempDir()
+	if err := SaveConfig(dir, &cfg); err != nil {
+		t.Fatalf("SaveConfig failed: %v", err)
+	}
+	loaded, err := LoadConfig(dir)
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if *loaded != cfg {
+		t.Errorf("config after SaveConfig and LoadConfig = %+v, want %+v", *loaded, cfg)
 	}
 }
 

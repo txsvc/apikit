@@ -3,7 +3,7 @@
   "spec_id": "21",
   "spec_name": "cli_ca_file",
   "schema_version": 3,
-  "updated_at": "2026-12-11T07:05:10Z",
+  "updated_at": "2026-12-11T07:08:18Z",
   "tasks": [
     {
       "id": 1,
@@ -152,7 +152,84 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_StoresTheCAFileInConfig",
+              "failed": {
+                "at": "2026-12-11T07:07:16Z",
+                "tree": "66811aaba0309ee07cc992617b16c9dc199a0a8e"
+              },
+              "passed": {
+                "at": "2026-12-11T07:08:18Z",
+                "tree": "8e56588e0e4ddbe7515754bb30486e1242abae74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_TrustsTheCAFile",
+              "failed": {
+                "at": "2026-12-11T07:07:16Z",
+                "tree": "66811aaba0309ee07cc992617b16c9dc199a0a8e"
+              },
+              "passed": {
+                "at": "2026-12-11T07:08:18Z",
+                "tree": "8e56588e0e4ddbe7515754bb30486e1242abae74"
+              }
+            },
+            {
+              "test": "./internal/cli:TestVersionCmd_TrustsTheCAFile",
+              "failed": {
+                "at": "2026-12-11T07:07:16Z",
+                "tree": "66811aaba0309ee07cc992617b16c9dc199a0a8e"
+              },
+              "passed": {
+                "at": "2026-12-11T07:08:18Z",
+                "tree": "8e56588e0e4ddbe7515754bb30486e1242abae74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_UnusableCAFileOrUntrustedServerFailsTheLogin",
+              "failed": {
+                "at": "2026-12-11T07:07:16Z",
+                "tree": "66811aaba0309ee07cc992617b16c9dc199a0a8e"
+              },
+              "passed": {
+                "at": "2026-12-11T07:08:18Z",
+                "tree": "8e56588e0e4ddbe7515754bb30486e1242abae74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/cli:TestVersionCmd_CAFileOrCertificateFaultIsAWarning",
+              "failed": {
+                "at": "2026-12-11T07:07:16Z",
+                "tree": "66811aaba0309ee07cc992617b16c9dc199a0a8e"
+              },
+              "passed": {
+                "at": "2026-12-11T07:08:18Z",
+                "tree": "8e56588e0e4ddbe7515754bb30486e1242abae74"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,

@@ -39,6 +39,7 @@ type loginOpts struct {
 	provider      string
 	expires       int
 	endpointURL   string
+	caFile        string
 	apiKey        string
 	configPath    string
 	openBrowserFn func(string) error
@@ -92,6 +93,10 @@ type loginAPIKey struct {
 	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
+// loginBrowserOpener opens the authorization URL for the login command. It
+// is a variable so that tests of the command can stand in for the browser.
+var loginBrowserOpener = openBrowser
+
 // apiMountPoint is the default SDK API mount point.
 const apiMountPoint = "/api/v1"
 
@@ -133,11 +138,11 @@ func NewLoginCmd() *cobra.Command {
 				provider:      provider,
 				expires:       expires,
 				endpointURL:   endpointURL,
+				caFile:        ResolveCAFile(cmd),
 				apiKey:        apiKey,
 				configPath:    configDir,
-				openBrowserFn: openBrowser,
+				openBrowserFn: loginBrowserOpener,
 				saveConfigFn:  SaveConfig,
-				validateKeyFn: defaultValidateAPIKey,
 				stdin:         cmd.InOrStdin(),
 				stderr:        cmd.ErrOrStderr(),
 				stdout:        cmd.OutOrStdout(),
@@ -180,7 +185,12 @@ func runLogin(ctx context.Context, timeout time.Duration, opts loginOpts) error 
 		if opts.endpointURL == "" {
 			return fmt.Errorf("endpoint URL is required for login — use --endpoint-url or set %s", PrefixedEnvVar("ENDPOINT_URL"))
 		}
-		return runNonInteractiveLogin(ctx, opts)
+		// A CA file that cannot be used fails the login before the key is sent.
+		httpClient, err := trustingHTTPClient(opts.endpointURL, opts.caFile)
+		if err != nil {
+			return err
+		}
+		return runNonInteractiveLogin(ctx, opts, httpClient)
 	}
 
 	// --- Precondition checks (before any network calls) ---
@@ -190,6 +200,13 @@ func runLogin(ctx context.Context, timeout time.Duration, opts loginOpts) error 
 	}
 
 	if err := validateExpires(opts.expires); err != nil {
+		return err
+	}
+
+	// A CA file that cannot be used fails the login before the first
+	// request. Every request below goes through this client.
+	httpClient, err := trustingHTTPClient(opts.endpointURL, opts.caFile)
+	if err != nil {
 		return err
 	}
 
@@ -206,8 +223,11 @@ func runLogin(ctx context.Context, timeout time.Duration, opts loginOpts) error 
 		return fmt.Errorf("failed to fetch providers: %w", err)
 	}
 
-	providersResp, err := http.DefaultClient.Do(providerReq)
+	providersResp, err := httpClient.Do(providerReq)
 	if err != nil {
+		if certErr := untrustedCertificateError(opts.endpointURL, err); certErr != nil {
+			return certErr
+		}
 		return fmt.Errorf("failed to fetch providers: %w", err)
 	}
 	defer providersResp.Body.Close()
@@ -324,8 +344,11 @@ func runLogin(ctx context.Context, timeout time.Duration, opts loginOpts) error 
 	}
 	exchangeHTTPReq.Header.Set("Content-Type", "application/json")
 
-	httpResp, err := http.DefaultClient.Do(exchangeHTTPReq)
+	httpResp, err := httpClient.Do(exchangeHTTPReq)
 	if err != nil {
+		if certErr := untrustedCertificateError(opts.endpointURL, err); certErr != nil {
+			return certErr
+		}
 		return fmt.Errorf("failed to exchange OAuth code: %w", err)
 	}
 	defer httpResp.Body.Close()
@@ -357,6 +380,7 @@ func runLogin(ctx context.Context, timeout time.Duration, opts loginOpts) error 
 		EndpointURL: opts.endpointURL,
 		UserID:      exchangeResp.User.ID,
 		APIKey:      exchangeResp.APIKey.Key,
+		CAFile:      absoluteCAFile(opts.caFile),
 	}
 
 	saveFn := opts.saveConfigFn
@@ -384,10 +408,14 @@ func runLogin(ctx context.Context, timeout time.Duration, opts loginOpts) error 
 
 // runNonInteractiveLogin validates the provided API key against the server,
 // saves credentials to config.toml, and outputs the user JSON to stdout.
-func runNonInteractiveLogin(ctx context.Context, opts loginOpts) error {
+// Unless opts injects a validation function, the key is validated through
+// httpClient.
+func runNonInteractiveLogin(ctx context.Context, opts loginOpts, httpClient *http.Client) error {
 	validateFn := opts.validateKeyFn
 	if validateFn == nil {
-		validateFn = defaultValidateAPIKey
+		validateFn = func(ctx context.Context, endpointURL, apiKey string) (*loginUser, error) {
+			return validateAPIKey(ctx, httpClient, endpointURL, apiKey)
+		}
 	}
 
 	user, err := validateFn(ctx, opts.endpointURL, opts.apiKey)
@@ -399,6 +427,7 @@ func runNonInteractiveLogin(ctx context.Context, opts loginOpts) error {
 		EndpointURL: opts.endpointURL,
 		UserID:      user.ID,
 		APIKey:      opts.apiKey,
+		CAFile:      absoluteCAFile(opts.caFile),
 	}
 
 	saveFn := opts.saveConfigFn
@@ -420,8 +449,11 @@ func runNonInteractiveLogin(ctx context.Context, opts loginOpts) error {
 	return nil
 }
 
-// defaultValidateAPIKey validates an API key by calling GET /api/v1/user.
-func defaultValidateAPIKey(ctx context.Context, endpointURL, apiKey string) (*loginUser, error) {
+// validateAPIKey validates an API key by calling GET /api/v1/user through
+// httpClient. A server certificate that fails verification is reported as
+// "server certificate is not trusted: <endpoint_url>: <reason>"; the key is
+// not sent then.
+func validateAPIKey(ctx context.Context, httpClient *http.Client, endpointURL, apiKey string) (*loginUser, error) {
 	baseURL := strings.TrimRight(endpointURL, "/")
 	userURL := baseURL + apiMountPoint + "/user"
 
@@ -435,8 +467,11 @@ func defaultValidateAPIKey(ctx context.Context, endpointURL, apiKey string) (*lo
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
+		if certErr := untrustedCertificateError(endpointURL, err); certErr != nil {
+			return nil, certErr
+		}
 		return nil, fmt.Errorf("failed to validate API key: %w", err)
 	}
 	defer resp.Body.Close()

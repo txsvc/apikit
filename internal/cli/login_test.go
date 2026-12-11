@@ -13,7 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -1870,5 +1872,266 @@ func TestLoginCommand_NonInteractive_And_ConfigDirOverride(t *testing.T) {
 	}
 	if cfg.UserID != "usr-override" {
 		t.Errorf("cfg.UserID = %q, want %q", cfg.UserID, "usr-override")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The CA file setting in login
+// ---------------------------------------------------------------------------
+
+// stubLoginBrowser stands in for the browser of the login command: it
+// answers the authorization URL by calling the callback with a code, as a
+// provider's redirect does. It returns the number of times it was asked to
+// open a URL.
+func stubLoginBrowser(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	calls := &atomic.Int32{}
+	saved := loginBrowserOpener
+	t.Cleanup(func() { loginBrowserOpener = saved })
+	loginBrowserOpener = func(authURL string) error {
+		calls.Add(1)
+		parsed, err := url.Parse(authURL)
+		if err != nil {
+			return err
+		}
+		redirectURI := parsed.Query().Get("redirect_uri")
+		state := parsed.Query().Get("state")
+		go func() {
+			resp, err := http.Get(redirectURI + "?code=testcode&state=" + url.QueryEscape(state))
+			if err == nil {
+				resp.Body.Close()
+			}
+		}()
+		return nil
+	}
+	return calls
+}
+
+// loginFlows are the two flows of the login command, with the arguments
+// that select each and the API key the flow stores.
+var loginFlows = []struct {
+	name    string
+	args    []string
+	wantKey string
+}{
+	{name: "api key", args: []string{"login", "--api-key", "k"}, wantKey: "k"},
+	{name: "browser", args: []string{"login"}, wantKey: "ak_new_secret"},
+}
+
+// TestLogin_StoresTheCAFileInConfig verifies that a login that succeeded
+// writes ca_file beside the three other keys: the CA file as an absolute
+// path, whether it came from the flag or the environment, and an empty value
+// when none is set.
+func TestLogin_StoresTheCAFileInConfig(t *testing.T) {
+	settings := []struct {
+		name string
+		// set gives the CA file to the command, as a path relative to the
+		// working directory, and returns the arguments to add.
+		set func(t *testing.T) []string
+		// wantStored says whether a CA file is expected in config.toml.
+		wantStored bool
+	}{
+		{
+			name:       "flag with a relative path",
+			set:        func(*testing.T) []string { return []string{"--ca-file", "ca.pem"} },
+			wantStored: true,
+		},
+		{
+			name: "environment variable",
+			set: func(t *testing.T) []string {
+				t.Setenv("CATEST_CA_FILE", "ca.pem")
+				return nil
+			},
+			wantStored: true,
+		},
+		{name: "not set", set: func(*testing.T) []string { return nil }},
+	}
+
+	for _, flow := range loginFlows {
+		for _, setting := range settings {
+			t.Run(flow.name+"/"+setting.name, func(t *testing.T) {
+				configDir := setupCATestEnv(t)
+				stubLoginBrowser(t)
+
+				// With a CA file the server is a TLS one whose certificate
+				// the file holds; without, a plain one.
+				var endpoint, caFile string
+				if setting.wantStored {
+					srv := startTLSTestServer(t, caTestAPI)
+					endpoint, caFile = srv.URL, srv.caFile
+					t.Chdir(filepath.Dir(caFile))
+				} else {
+					srv := httptest.NewServer(caTestAPI)
+					defer srv.Close()
+					endpoint = srv.URL
+				}
+
+				args := append(append([]string{}, flow.args...), "--endpoint-url", endpoint)
+				args = append(args, setting.set(t)...)
+				stdout, _, err := runCLITree(t, nil, args...)
+				if err != nil {
+					t.Fatalf("login failed: %v\nstdout: %s", err, stdout)
+				}
+
+				cfg, err := LoadConfig(configDir)
+				if err != nil {
+					t.Fatalf("LoadConfig failed: %v", err)
+				}
+				if cfg.EndpointURL != endpoint || cfg.UserID != "u1" || cfg.APIKey != flow.wantKey {
+					t.Errorf("config = %+v, want endpoint_url %q, user_id %q, api_key %q", *cfg, endpoint, "u1", flow.wantKey)
+				}
+
+				raw, err := os.ReadFile(filepath.Join(configDir, "config.toml"))
+				if err != nil {
+					t.Fatalf("read config.toml: %v", err)
+				}
+				if !strings.Contains(string(raw), "ca_file = ") {
+					t.Errorf("config.toml has no key ca_file:\n%s", raw)
+				}
+				info, err := os.Stat(filepath.Join(configDir, "config.toml"))
+				if err != nil {
+					t.Fatalf("stat config.toml: %v", err)
+				}
+				if perm := info.Mode().Perm(); perm != 0600 {
+					t.Errorf("config.toml mode = %04o, want 0600", perm)
+				}
+
+				if !setting.wantStored {
+					if cfg.CAFile != "" {
+						t.Errorf("ca_file = %q, want it empty with no CA file set", cfg.CAFile)
+					}
+					return
+				}
+				if !filepath.IsAbs(cfg.CAFile) {
+					t.Fatalf("ca_file = %q, want an absolute path", cfg.CAFile)
+				}
+				stored, err := os.Stat(cfg.CAFile)
+				if err != nil {
+					t.Fatalf("the stored ca_file names no file: %v", err)
+				}
+				given, err := os.Stat(caFile)
+				if err != nil {
+					t.Fatalf("stat %s: %v", caFile, err)
+				}
+				if !os.SameFile(stored, given) {
+					t.Errorf("ca_file = %q, which is not the file given (%q)", cfg.CAFile, caFile)
+				}
+			})
+		}
+	}
+}
+
+// TestLogin_TrustsTheCAFile verifies that every request of a login, the key
+// validation of the --api-key flow and the provider discovery and code
+// exchange of the browser flow, reaches a server whose certificate a CA of
+// the CA file signed.
+func TestLogin_TrustsTheCAFile(t *testing.T) {
+	wantRequests := map[string][]string{
+		"api key": {"GET /api/v1/user"},
+		"browser": {"GET /api/v1/auth/providers", "POST /api/v1/auth/callback"},
+	}
+
+	for _, flow := range loginFlows {
+		t.Run(flow.name, func(t *testing.T) {
+			configDir := setupCATestEnv(t)
+			stubLoginBrowser(t)
+			srv := startTLSTestServer(t, caTestAPI)
+
+			args := append(append([]string{}, flow.args...), "--endpoint-url", srv.URL, "--ca-file", srv.caFile)
+			stdout, _, err := runCLITree(t, nil, args...)
+			if err != nil {
+				t.Fatalf("login failed: %v\nstdout: %s", err, stdout)
+			}
+
+			if got, want := srv.requests(), wantRequests[flow.name]; !slices.Equal(got, want) {
+				t.Errorf("requests that reached the TLS server = %v, want %v", got, want)
+			}
+			var user map[string]any
+			if err := json.Unmarshal([]byte(stdout), &user); err != nil || user["id"] != "u1" {
+				t.Errorf("stdout = %s, want the user u1 (%v)", stdout, err)
+			}
+			cfg, err := LoadConfig(configDir)
+			if err != nil {
+				t.Fatalf("LoadConfig failed: %v", err)
+			}
+			if cfg.EndpointURL != srv.URL || cfg.UserID != "u1" || cfg.APIKey != flow.wantKey {
+				t.Errorf("config = %+v, want endpoint_url %q, user_id %q, api_key %q", *cfg, srv.URL, "u1", flow.wantKey)
+			}
+		})
+	}
+}
+
+// TestLogin_UnusableCAFileOrUntrustedServerFailsTheLogin verifies that a
+// login with a CA file that cannot be used, or against a server whose
+// certificate is not trusted, fails with exit code 2 and the message the
+// other commands give, sends no request, does not open the browser and
+// leaves config.toml as it was.
+func TestLogin_UnusableCAFileOrUntrustedServerFailsTheLogin(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.pem")
+	empty := writeTestFile(t, dir, "empty.pem", nil)
+
+	faults := []struct {
+		name string
+		args []string
+		// check inspects the error message; endpoint is the server's URL.
+		check func(msg, endpoint string) bool
+	}{
+		{
+			name: "missing CA file",
+			args: []string{"--ca-file", missing},
+			check: func(msg, _ string) bool {
+				prefix := "cannot read CA file " + missing + ": "
+				return strings.HasPrefix(msg, prefix) && len(msg) > len(prefix)
+			},
+		},
+		{
+			name:  "CA file without a certificate",
+			args:  []string{"--ca-file", empty},
+			check: func(msg, _ string) bool { return msg == "CA file "+empty+" contains no PEM certificate" },
+		},
+		{
+			name: "no CA file, certificate not trusted",
+			check: func(msg, endpoint string) bool {
+				return strings.Contains(msg, "server certificate is not trusted: "+endpoint)
+			},
+		},
+	}
+
+	const before = "endpoint_url = \"https://old.example.com\"\nuser_id = \"old-user\"\napi_key = \"old-key\"\n"
+
+	for _, flow := range loginFlows {
+		for _, fault := range faults {
+			t.Run(flow.name+"/"+fault.name, func(t *testing.T) {
+				configDir := setupCATestEnv(t)
+				configPath := writeTestFile(t, configDir, "config.toml", []byte(before))
+				browserCalls := stubLoginBrowser(t)
+				srv := startTLSTestServer(t, caTestAPI)
+
+				args := append(append([]string{}, flow.args...), "--endpoint-url", srv.URL)
+				args = append(args, fault.args...)
+				_, _, err := runCLITree(t, nil, args...)
+
+				if code := ExitCode(err); code != 2 {
+					t.Fatalf("exit code = %d, want 2 (error: %v)", code, err)
+				}
+				if !fault.check(err.Error(), srv.URL) {
+					t.Errorf("error = %q, which is not the message of the fault", err.Error())
+				}
+				if got := srv.requests(); len(got) != 0 {
+					t.Errorf("requests reached the handler: %v (Authorization: %q)", got, srv.authHeaders())
+				}
+				if n := browserCalls.Load(); n != 0 {
+					t.Errorf("the browser was opened %d times, want 0", n)
+				}
+				after, readErr := os.ReadFile(configPath)
+				if readErr != nil {
+					t.Fatalf("read config.toml: %v", readErr)
+				}
+				if string(after) != before {
+					t.Errorf("config.toml changed:\n%s\nwant:\n%s", after, before)
+				}
+			})
+		}
 	}
 }
