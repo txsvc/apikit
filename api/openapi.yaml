@@ -46,13 +46,6 @@ components:
         type: string
         enum:
           - 'no-cache'
-    CacheControlPublic:
-      description: Cache-Control directive for static discovery endpoints
-      schema:
-        type: string
-        enum:
-          - 'public, max-age=300'
-
   parameters:
     IncludeBlocked:
       name: include_blocked
