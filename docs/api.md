@@ -116,7 +116,7 @@ for a PAT without the permission, `forbidden` in every other case. See
 |---|---|---|
 | No store | `no-store` | All API endpoints under the mount point (default) |
 | No cache | `no-cache` | Health probes (`/healthz`, `/readyz`) |
-| Public | `public, max-age=300` | `/version`, `/auth/providers` |
+| Public | `public, max-age=300` | `/version`, `/auth/providers` (`no-store` while a configured provider is not ready) |
 
 ---
 

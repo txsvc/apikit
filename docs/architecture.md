@@ -66,9 +66,10 @@ github.com/txsvc/apikit
 |   |
 |   |-- oauth/              OAuth provider abstraction, callback handling, key generation
 |   |   |-- provider.go     Provider interface, UserInfo struct
-|   |   |-- registry.go     Registry, BuildRegistryFromConfig
+|   |   |-- registry.go     Registry (ready and not ready providers), BuildRegistryFromConfig
 |   |   |-- github.go       GitHubProvider implementation
 |   |   |-- google.go       GoogleProvider implementation
+|   |   |-- oidc.go         OIDCProvider for any OpenID Connect provider, discovery document
 |   |   |-- handler.go      RegisterOAuthHandlers, handleCallback
 |   |   |-- callback.go     APIKeyResult, GenerateAPIKey, callbackResponse types
 |   |   |-- key.go          GenerateKeyMaterial, HashSecret, randomString
@@ -113,7 +114,7 @@ github.com/txsvc/apikit
 - **`internal/auth`** imports `internal/authctx`, `internal/db`, and the root `apikit` package (for `WriteAPIError` and `TokenPrefix`).
 - **`internal/handlers`** imports `internal/auth`, `internal/db`, and the root `apikit` package (for `WriteAPIError`).
 - **`internal/keys`** imports `internal/authctx` and `internal/db`. It uses its own `writeAPIError` copy to avoid a circular import with the root package.
-- **`internal/oauth`** imports `internal/bootstrap` and `internal/db`.
+- **`internal/oauth`** imports `internal/bootstrap`, `internal/db`, and `internal/config` (for the URL rule of OpenID Connect providers).
 - **`internal/cli`** imports nothing from the root package or other internal packages at the type level. It uses Runners with `any`-typed function fields to avoid import cycles.
 
 ---
@@ -231,7 +232,9 @@ A production server extends the basic lifecycle:
 3. bootstrap.Run(ctx, params)          -- conditional: runs when --admin-email,
                                           --reset-admin-token, or existing hash
 4. NewServer(cfg, db.Ping)             -- construct server with health checker
-5. oauth.BuildRegistryFromConfig(...)  -- configure OAuth providers
+5. oauth.BuildRegistryFromConfig(...)  -- configure OAuth providers; reads the
+                                          discovery documents of OpenID Connect
+                                          providers (at most 10 s, all at once)
 6. auth.NewPermissionRegistry()        -- register built-in permissions
 7. RegisterOAuthHandlers(api, ...)     -- mount OAuth (before auth middleware)
 8. api.Use(auth.NewAuthMiddleware(...))-- attach auth middleware to API group
@@ -243,6 +246,12 @@ Note: OAuth handlers are registered before the auth middleware (step 7 before
 step 8) so that `/auth/providers` and `/auth/callback` are accessible without
 authentication. Domain handlers (step 9) are registered after the middleware
 so they are protected.
+
+An OpenID Connect provider whose discovery document cannot be read in step 5
+does not stop the start: the registry keeps it as configured but not ready,
+logs a warning through the Echo logger, and reads the document again at a
+later request, at most once every 30 seconds per provider. See
+[Authentication](authentication.md#when-the-provider-cannot-be-reached).
 
 ### Key Lifecycle Properties
 
@@ -491,7 +500,11 @@ apikit defines exactly three caching behaviors via the `CacheCategory` type:
 |----------|----------------------|------------|
 | `CacheNoStore` (0) | `no-store` | All routes under the API mount point (group default) |
 | `CacheNoCache` (1) | `no-cache` | Health probe endpoints (`/healthz`, `/readyz`) |
-| `CachePublic` (2) | `public, max-age=300` | `/version`, `/auth/providers` |
+| `CachePublic` (2) | `public, max-age=300` | `/version` |
+
+`GET /auth/providers` sets its header itself: `public, max-age=300` while every
+configured provider is ready, and `no-store` while an OpenID Connect provider
+is not, so that no cache keeps the shorter list.
 
 `CacheMiddleware(cat CacheCategory)` returns an `echo.MiddlewareFunc` that sets the appropriate `Cache-Control` header. It is the exclusive owner of cache header management -- `securityHeadersMiddleware` explicitly does not set `Cache-Control`.
 
