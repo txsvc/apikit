@@ -3,7 +3,7 @@
   "spec_id": "20",
   "spec_name": "exported_permission_checks",
   "schema_version": 3,
-  "updated_at": "2026-12-11T06:53:17Z",
+  "updated_at": "2026-12-11T06:54:15Z",
   "tasks": [
     {
       "id": 1,
@@ -189,7 +189,21 @@
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "tests": [
+            {
+              "test": "./:TestServer_ProjectRouteGuardedWithPermissionCheck",
+              "passed": {
+                "at": "2026-12-11T06:54:14Z",
+                "tree": "2a543fc669c7c78ccfe1f00a6758f5edec663298"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
