@@ -816,6 +816,127 @@ func TestMountHandlers_CustomPermissions(t *testing.T) {
 	}
 }
 
+// TestServer_ProjectRouteGuardedWithPermissionCheck runs a consuming
+// project's routes on a real server: one guarded with RequirePermission for a
+// permission the project registered, one guarded with RequireAdmin, both
+// returning the check's error unchanged. A credential that passes gets the
+// handler's answer; one that does not gets 403 with the error envelope, and
+// the rest of the handler does not run.
+func TestServer_ProjectRouteGuardedWithPermissionCheck(t *testing.T) {
+	database, adminToken, apiKey, _, _, _ := setupValidationTestDB(t)
+
+	srv := apikit.NewServer(buildTestConfig(0), nil)
+	if err := srv.MountHandlers(database, apikit.Permission{Resource: "widgets", Action: "read"}); err != nil {
+		t.Fatalf("MountHandlers: %v", err)
+	}
+
+	handlerRuns := 0
+	api := srv.APIGroup()
+	api.GET("/widgets", func(c echo.Context) error {
+		if err := apikit.RequirePermission(c, "widgets", "read"); err != nil {
+			return err
+		}
+		handlerRuns++
+		return c.JSON(http.StatusOK, map[string]string{"widgets": "listed"})
+	})
+	api.GET("/admin-only", func(c echo.Context) error {
+		if err := apikit.RequireAdmin(c); err != nil {
+			return err
+		}
+		handlerRuns++
+		return c.JSON(http.StatusOK, map[string]string{"admin": "served"})
+	})
+
+	ts := httptest.NewServer(srv.Echo())
+	defer ts.Close()
+	s := &localUserServer{url: ts.URL + "/api/v1", adminToken: adminToken}
+
+	// The user creates the two tokens with their API key.
+	createToken := func(permission string) string {
+		t.Helper()
+		status, body := s.do(t, http.MethodPost, "/user/tokens", apiKey,
+			map[string]any{"name": permission, "permissions": []string{permission}})
+		if status != http.StatusCreated {
+			t.Fatalf("create token with %s: status %d, body %s", permission, status, body)
+		}
+		var token apikit.PATFull
+		if err := json.Unmarshal(body, &token); err != nil || token.Token == "" {
+			t.Fatalf("create token with %s: no token in %s (%v)", permission, body, err)
+		}
+		return token.Token
+	}
+	withPermission := createToken("widgets:read")
+	withoutPermission := createToken("users:read")
+
+	tests := []struct {
+		path        string
+		credential  string
+		token       string
+		wantStatus  int
+		wantMessage string // of the error envelope, for a refusal
+	}{
+		{"/widgets", "admin token", adminToken, http.StatusOK, ""},
+		{"/widgets", "api key", apiKey, http.StatusOK, ""},
+		{"/widgets", "token with widgets:read", withPermission, http.StatusOK, ""},
+		{"/widgets", "token with only users:read", withoutPermission, http.StatusForbidden, "insufficient permissions"},
+		{"/admin-only", "admin token", adminToken, http.StatusOK, ""},
+		{"/admin-only", "api key of a user", apiKey, http.StatusForbidden, "forbidden"},
+		{"/admin-only", "token with widgets:read", withPermission, http.StatusForbidden, "forbidden"},
+		{"/admin-only", "token with only users:read", withoutPermission, http.StatusForbidden, "forbidden"},
+	}
+
+	wantBodies := map[string]string{
+		"/widgets":    `{"widgets":"listed"}`,
+		"/admin-only": `{"admin":"served"}`,
+	}
+	for _, tt := range tests {
+		t.Run(tt.path+" with "+tt.credential, func(t *testing.T) {
+			runsBefore := handlerRuns
+
+			req, err := http.NewRequest(http.MethodGet, s.url+tt.path, nil)
+			if err != nil {
+				t.Fatalf("new request: %v", err)
+			}
+			req.Header.Set("Authorization", "Bearer "+tt.token)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("GET %s: %v", tt.path, err)
+			}
+			defer resp.Body.Close()
+			raw, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("read body: %v", err)
+			}
+			body := strings.TrimSpace(string(raw))
+
+			if resp.StatusCode != tt.wantStatus {
+				t.Fatalf("status = %d, want %d (body: %s)", resp.StatusCode, tt.wantStatus, body)
+			}
+			if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Errorf("Content-Type = %q, want application/json", ct)
+			}
+
+			if tt.wantStatus == http.StatusOK {
+				if body != wantBodies[tt.path] {
+					t.Errorf("body = %s, want the handler's %s", body, wantBodies[tt.path])
+				}
+				if handlerRuns != runsBefore+1 {
+					t.Errorf("the handler ran %d times, want once", handlerRuns-runsBefore)
+				}
+				return
+			}
+
+			want := fmt.Sprintf(`{"error":{"code":403,"message":%q}}`, tt.wantMessage)
+			if body != want {
+				t.Errorf("body = %s, want the error envelope %s", body, want)
+			}
+			if handlerRuns != runsBefore {
+				t.Error("the rest of the handler ran for a refused request")
+			}
+		})
+	}
+}
+
 func TestMountHandlers_InvalidPermissionReturnsError(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 	database, err := apikit.OpenDatabase(dbPath)

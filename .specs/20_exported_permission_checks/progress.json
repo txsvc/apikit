@@ -3,7 +3,7 @@
   "spec_id": "20",
   "spec_name": "exported_permission_checks",
   "schema_version": 3,
-  "updated_at": "2026-12-11T06:51:36Z",
+  "updated_at": "2026-12-11T06:53:17Z",
   "tasks": [
     {
       "id": 1,
@@ -157,7 +157,35 @@
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "no_red": "the answer is made by the exports of task 1 and by the server's error handler, which already wrote any *echo.HTTPError as the envelope; task 2 adds only this test, the example server's route and documentation, so the test passes at its first run",
+          "tests": [
+            {
+              "test": "./:TestServer_ProjectRouteGuardedWithPermissionCheck",
+              "passed": {
+                "at": "2026-12-11T06:53:17Z",
+                "tree": "22c012540d23a792fb1e03fa55901e6e2b3c5f04"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "no_red": "the same test; letting a passing credential through needs nothing beyond the exports of task 1 and the unchanged authentication middleware",
+          "tests": [
+            {
+              "test": "./:TestServer_ProjectRouteGuardedWithPermissionCheck",
+              "passed": {
+                "at": "2026-12-11T06:53:17Z",
+                "tree": "22c012540d23a792fb1e03fa55901e6e2b3c5f04"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
