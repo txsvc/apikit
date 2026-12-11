@@ -381,6 +381,16 @@ func (c *Client) CreateUser(ctx context.Context, req *CreateUserRequest) (*User,
     empty the server creates a local user: a user with no OAuth identity,
     whose Provider is "local" and whose ProviderID is its ID.
 
+func (c *Client) CreateUserToken(ctx context.Context, userID string, req *CreateTokenRequest) (*PATFull, error)
+    CreateUserToken calls POST /users/:userID/tokens to create a personal
+    access token for a local user (admin). The userID parameter accepts a UUID,
+    username, or email address.
+
+    The user must be a local user, one created without an OAuth identity:
+    for any other user the server answers 409, because such a user creates their
+    own tokens with CreateToken. The returned PATFull holds the plaintext token,
+    which the server returns this once and does not show again.
+
 func (c *Client) DeleteOrg(ctx context.Context, orgID string) error
     DeleteOrg calls DELETE /orgs/:id to delete an organization (admin).
     The orgID parameter accepts a UUID or slug.

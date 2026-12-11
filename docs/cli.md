@@ -141,6 +141,7 @@ akc
     tokens
       list <user_id>               List a user's personal access tokens
       revoke <user_id> <token_id>  Revoke a user's personal access token
+      create <user_id>             Create a personal access token for a local user
     orgs
       list                         List all organizations
       create                       Create a new organization
@@ -707,6 +708,63 @@ Revoke a specific personal access token for a user.
 akc admin tokens revoke <user_id> <token_id>
 ```
 
+#### akc admin tokens create
+
+Create a personal access token for a local user, which has no credential of
+its own to create one with. The user is named by UUID, username or email
+address.
+
+```
+akc admin tokens create <user_id|username|email> --name <name> --permissions <perms> [--expires <days>]
+```
+
+| Flag | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| `--name` | string | Yes | | Token name |
+| `--permissions` | string | Yes | | Comma-separated permissions, split on commas and trimmed |
+| `--expires` | int | No | `90` | Expiry in days: `0` (no expiry), `30`, `60` or `90` |
+
+Calls `POST /api/v1/users/:id/tokens` and prints the full token object as
+JSON. The `token` field holds the plaintext token; it is printed only here and
+cannot be retrieved later.
+
+The user must be a local user. For a user who has an OAuth identity the server
+answers HTTP 409 with `tokens can be created only for local users`; such a
+user creates their own tokens with `akc tokens create`. The token acts as its
+user and is never admin-level.
+
+The command is refused with exit code 2, before any request is sent, when:
+
+- the user is missing: `missing required argument: user_id`
+- a flag is missing: `missing required flag: --name` or
+  `missing required flag: --permissions`
+- `--permissions` holds no entry: `--permissions must not be empty`
+- `--expires` is not one of the four values:
+  `--expires must be 0, 30, 60, or 90`
+
+A refusal by the server (403, 404, 409, 400) is printed as the error envelope
+with the HTTP status as `code`, and the command exits with code 1.
+
+**Example:**
+
+```
+akc admin tokens create agent-1 --name ci --permissions "users:read,orgs:read" --expires 30
+```
+
+```json
+{
+  "created_at": "2026-07-18T10:00:00Z",
+  "expires_at": "2026-08-17T10:00:00Z",
+  "name": "ci",
+  "permissions": [
+    "users:read",
+    "orgs:read"
+  ],
+  "token": "ak_pat_abcd1234_secretvalue0123456789abcdef",
+  "token_id": "abcd1234"
+}
+```
+
 ---
 
 ### akc admin orgs
@@ -967,6 +1025,13 @@ akc admin users create \
 akc admin users create \
   --username agent-1 \
   --email agent-1@example.com
+
+# Issue the token the service account acts with (shown once)
+akc admin tokens create agent-1 --name ci --permissions "users:read"
+
+# Take the token away again
+akc admin tokens list agent-1
+akc admin tokens revoke agent-1 abcd1234
 
 # Promote a user to admin
 akc admin users promote 550e8400-e29b-41d4-a716-446655440000

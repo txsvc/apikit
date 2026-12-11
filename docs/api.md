@@ -683,7 +683,8 @@ user is a **local user**: a user with no OAuth identity, for a server that runs
 without an identity provider or for a service account. Its `provider` is
 `local` and its `provider_id` is its own `id`. A local user cannot log in
 through a provider and cannot be promoted to admin; an admin lists, shows,
-updates, blocks, unblocks and deletes it as any other user.
+updates, blocks, unblocks and deletes it as any other user. It acts through
+Personal Access Tokens an admin creates for it with `POST /users/:id/tokens`.
 
 The provider name `local` is reserved and cannot be given in a request. The
 name is matched exactly, so `Local` is a provider like any other.
@@ -953,6 +954,68 @@ Lists all Personal Access Tokens for a specific user (metadata only).
 | 200 | Array of PAT metadata objects |
 
 **Errors:** 401, 403, 404
+
+---
+
+### POST /users/:id/tokens
+
+Creates a Personal Access Token for a **local user**. A local user has no API
+key and no login, so it cannot call `POST /user/tokens` for itself; an admin
+issues the token it acts with. This is how a service account, such as an AI
+agent or automation, gets its credential. The plaintext token is returned once
+and cannot be retrieved afterward.
+
+**Auth:** Admin required (the admin token, or the API key of a user with
+`role=admin`). A PAT is refused, whatever permissions it carries.
+
+The user must be a local user (`provider` is `local`). A user who has an OAuth
+identity creates their own tokens with `POST /user/tokens`.
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `id` | string | UUID, username or email address of the local user |
+
+**Request body:** the body of `POST /user/tokens`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | Yes | Human-readable label (max 255 characters) |
+| `permissions` | array of strings | Yes | Non-empty list of permission strings. Each must be registered in the permission registry; a consuming project's own permissions are included. Any registered permission may be granted: the privilege escalation guard of `POST /user/tokens` does not apply |
+| `expires` | integer | No | Expiry in days. Allowed values: `0` (permanent), `30`, `60`, `90`. Default: `90`. |
+
+**Response:**
+
+| Status | Body |
+|---|---|
+| 201 | PAT with plaintext token, as `POST /user/tokens` returns it |
+
+```json
+{
+  "token_id": "abcd1234",
+  "name": "ci",
+  "token": "ak_pat_abcd1234_secretvalue0123456789abcdef",
+  "permissions": ["users:read"],
+  "expires_at": "2026-10-16T10:00:00Z",
+  "created_at": "2026-07-18T10:00:00Z"
+}
+```
+
+The token is owned by the local user: it appears in `GET /users/:id/tokens`
+and in the user's own `GET /user/tokens`, and an admin revokes it with
+`DELETE /users/:id/tokens/:token_id`. A request that carries it is that user's
+request and is never admin-level.
+
+**Errors:** decided in this order. No token is created by a refused request.
+
+| Status | Condition |
+|---|---|
+| 403 | `forbidden`: the caller is not admin-level |
+| 404 | `user not found`: no user has this id, username or email |
+| 409 | `tokens can be created only for local users`: the user's `provider` is not `local`. The user is checked before the body, so this is the answer whatever the body holds |
+| 409 | `user is blocked`: the local user is blocked |
+| 400 | The body is refused, with the message `POST /user/tokens` gives: `invalid request body`, `name is required`, `name must be 255 characters or fewer`, `permissions are required`, `invalid permission format: <permission>`, `unknown permission: <permission>`, `expires must be 0, 30, 60, or 90` |
 
 ---
 
@@ -1321,6 +1384,7 @@ Removes a user from an organization. Does not affect the user's account.
 | GET | /users/:id/keys | Admin | List user's API keys |
 | DELETE | /users/:id/keys/:key_id | Admin | Revoke user's API key |
 | GET | /users/:id/tokens | Admin | List user's PATs |
+| POST | /users/:id/tokens | Admin | Create a PAT for a local user |
 | DELETE | /users/:id/tokens/:token_id | Admin | Revoke user's PAT |
 | POST | /orgs | Admin | Create organization |
 | GET | /orgs | Admin | List all organizations |
