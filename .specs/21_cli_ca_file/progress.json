@@ -3,7 +3,7 @@
   "spec_id": "21",
   "spec_name": "cli_ca_file",
   "schema_version": 3,
-  "updated_at": "2026-12-11T07:08:18Z",
+  "updated_at": "2026-12-11T07:09:42Z",
   "tasks": [
     {
       "id": 1,
@@ -233,7 +233,21 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestSmokeLoginBehindPrivateCAThenCommandsWithoutNamingIt",
+              "passed": {
+                "at": "2026-12-11T07:09:42Z",
+                "tree": "7ed9d485a731614815b158068c0762d7e5dd0efe"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
