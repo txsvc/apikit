@@ -1,0 +1,132 @@
+{
+  "$schema": "https://agent-fox.dev/schemas/tasks.v3.json",
+  "spec_id": "22",
+  "spec_name": "oidc_provider",
+  "schema_version": 3,
+  "test_commands": {
+    "all_tests": "go test ./... -count=1",
+    "linter": "go vet ./...",
+    "spec_tests": "go test ./internal/config/... ./internal/oauth/... ./internal/cli/... ./api/... . -count=1"
+  },
+  "dependencies": [],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Load and check OpenID Connect provider entries",
+      "criteria": [
+        "REQ-1"
+      ],
+      "steps": [
+        "Add the behaviours of this task to internal/oauth/config_test.go, beside the existing tests of provider entries, and confirm they fail",
+        "Give the provider entry of the configuration the optional keys type, issuer and require_verified_email, the last one as an optional boolean so that a key left out can be told from false; mirror the three fields in the provider entry type of internal/oauth, which the server converts to field by field",
+        "In validateOAuthProviders, keep today's checks and their messages, then check each entry by its type: left out, the name must be github or google, else the error contains `unknown provider: <name>`; any type other than oidc is refused",
+        "For an entry of type oidc, check the name (1 to 32 characters of a-z, 0-9, - and _, starting with a letter, and not github, google or local), that issuer or all three URLs are written, and that issuer and every written URL is an absolute URL with a host that is https, or http on localhost or 127.0.0.1",
+        "Refuse issuer and require_verified_email on an entry that is not of type oidc; leave the URLs of github and google entries unchecked, as today",
+        "Begin every new message with `oauth.providers[<index>] (<name>): ` and name the key it is about",
+        "Run `make doc` and commit the regenerated docs/generated files, since the configuration type is exported from the root package"
+      ],
+      "touches": [
+        "internal/config/config.go",
+        "internal/config/load.go",
+        "internal/oauth/registry.go",
+        "internal/oauth/config_test.go",
+        "internal/config/config_test.go",
+        "docs/generated"
+      ],
+      "done_when": [
+        "`go test ./internal/config/... ./internal/oauth/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Log in through an OpenID Connect provider whose endpoints are written out",
+      "criteria": [
+        "REQ-3"
+      ],
+      "steps": [
+        "Add the behaviours of this task to a new internal/oauth/oidc_test.go, with an httptest server playing the provider's token and userinfo endpoints and a real database, and confirm they fail",
+        "Add an OpenID Connect provider in a new internal/oauth/oidc.go that satisfies the Provider interface: its name is the entry's name, and its authorization URL adds client_id, response_type=code, scope=openid email profile, state and redirect_uri to the authorization endpoint, keeping the endpoint's own query",
+        "Exchange a code as the google provider does: a form POST with client_id, client_secret, code, redirect_uri and grant_type=authorization_code, failing on a status outside 2xx, an error field or a missing access token",
+        "Read the userinfo endpoint with the access token as bearer token; require a sub that is a non-empty string and an email; take the username from preferred_username, then name, else leave it empty for the callback's fallback",
+        "With require_verified_email true or left out, refuse an answer whose email_verified is not the JSON boolean true, decoding the claim so that another type is no decoding failure; with false, accept the email whatever the claim says",
+        "Let the callback handler tell the unverified email apart from every other userinfo failure and answer it with 502 and the message `email not verified by provider`; every other answer of the handler, and the google provider's, stays as it is",
+        "In BuildRegistryFromConfig, register this provider for an entry of type oidc that writes all three URLs; an entry that needs its issuer is wired in the next task and until then is refused with an error that names it"
+      ],
+      "touches": [
+        "internal/oauth/oidc.go",
+        "internal/oauth/oidc_test.go",
+        "internal/oauth/registry.go",
+        "internal/oauth/handler.go",
+        "internal/oauth/registry_test.go"
+      ],
+      "done_when": [
+        "`go test ./internal/oauth/... -count=1` passes"
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Read the discovery document and serve while a provider is not ready",
+      "criteria": [
+        "REQ-2"
+      ],
+      "steps": [
+        "Add the behaviours of this task to internal/oauth/oidc_test.go and server_test.go, with an httptest server playing the discovery document that the test can switch off and on, a captured log and a clock the test advances, and confirm they fail",
+        "For an oidc entry whose issuer has to supply an endpoint, read <issuer>/.well-known/openid-configuration, the issuer without a trailing /, with a timeout of 10 s; accept the document when the status is 200, it is JSON, its issuer equals the configured one after one trailing / is removed from both, and it holds every endpoint the entry did not write, each under the scheme rule of the configuration; a written URL wins over the discovered one",
+        "Read the documents of all such entries at the same time when the registry is built, so that the start waits for at most one timeout; an entry with all three URLs is never read and is ready at once",
+        "When a document is not accepted, do not fail the build of the registry: log a warning with the provider's name and which case it was (unreachable or timed out, status, not JSON, another issuer, the name of the missing or refused endpoint) through the logger the server passes in from its Echo instance, and keep the provider as not ready",
+        "Read a not ready provider's document again when a request lists the providers or names it and at least 30 s have passed since the start of its last read; a request inside that time, or while a read is running, reads nothing; the first accepted document makes the provider ready for that same request and ends the reading for good",
+        "Leave providers that are not ready out of GET /auth/providers, and send that answer with Cache-Control: no-store while any configured provider is not ready and with today's public, max-age=300 otherwise",
+        "Answer POST /auth/callback for a configured provider that is not ready with 503 and the message `provider unavailable: <name>` in the error envelope, after the request's fields were checked and before the redirect address is checked or the provider is called; an unknown provider stays 400",
+        "Give the tests a way to replace the clock and shorten the timeout without waiting, kept out of the exported API of the root package",
+        "Add the response 503 to POST /auth/callback in api/openapi.yaml and mention OpenID Connect providers where the specification names providers in words; keep `make check-spec` and the tests in api/ green"
+      ],
+      "touches": [
+        "internal/oauth/oidc.go",
+        "internal/oauth/registry.go",
+        "internal/oauth/providers.go",
+        "internal/oauth/handler.go",
+        "internal/oauth/oidc_test.go",
+        "internal/oauth/smoke_test.go",
+        "server.go",
+        "server_test.go",
+        "api/openapi.yaml"
+      ],
+      "done_when": [
+        "`go test ./internal/oauth/... ./api/... . -count=1` passes",
+        "`make check-spec` passes"
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Choose the provider in akc login and document the providers",
+      "criteria": [
+        "REQ-4"
+      ],
+      "steps": [
+        "Add the behaviours of this task to internal/cli/login_test.go, run on the real root command with the browser opener stubbed, and confirm they fail",
+        "Give the --provider flag of login an empty default and a help text that says how the provider is chosen",
+        "After GET /auth/providers, choose the provider: the flag's value when given; else the only provider when exactly one is listed; else github when it is listed; else fail with `--provider is required: <names>`, the names sorted and separated by `, `",
+        "Keep `provider '<name>' not found` for a flag value that is not listed, and for no provider listed without a flag, where <name> is github; in every failure open no browser, start no exchange and leave config.toml as it was",
+        "Leave the --api-key flow untouched: it asks for no provider",
+        "Rewrite the provider part of docs/configuration.md: the three kinds of provider (github, google, oidc), every key with type, issuer and require_verified_email among them, the name rule, the scheme rule, the failures, an example entry for Keycloak, and no sentence that github is the only provider",
+        "In docs/authentication.md, add the oidc provider to the table of built-in providers with the claims it reads (sub, email, email_verified, preferred_username, name), describe discovery, the not ready state with its 503 and the 30 s, and add a section on setting up a Keycloak client: a confidential client with the standard flow, a redirect address on the loopback interface with any port, the scopes email and profile, and the example entry",
+        "Describe the choice of provider and the new failure in the login part of docs/cli.md, the 503 of POST /auth/callback and the shorter list in docs/api.md, and name the oidc provider where README.md lists the providers",
+        "Say in docs/authentication.md that what Keycloak answers for email_verified and whether a client allows a loopback redirect address with any port were not tried against a Keycloak, and that require_verified_email = false is the way out for a provider that reports no verification"
+      ],
+      "touches": [
+        "internal/cli/login.go",
+        "internal/cli/login_test.go",
+        "internal/cli/admin_smoke_test.go",
+        "docs/configuration.md",
+        "docs/authentication.md",
+        "docs/cli.md",
+        "docs/api.md",
+        "README.md"
+      ],
+      "done_when": [
+        "`go test ./internal/cli/... -count=1` passes",
+        "`bin/akc login --help` after `make build` shows --provider without the default github"
+      ]
+    }
+  ]
+}
