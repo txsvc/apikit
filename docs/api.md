@@ -116,7 +116,7 @@ for a PAT without the permission, `forbidden` in every other case. See
 |---|---|---|
 | No store | `no-store` | All API endpoints under the mount point (default) |
 | No cache | `no-cache` | Health probes (`/healthz`, `/readyz`) |
-| Public | `public, max-age=300` | `/version`, `/auth/providers` |
+| Public | `public, max-age=300` | `/version`, `/auth/providers` (`no-store` while a configured provider is not ready) |
 
 ---
 
@@ -221,8 +221,15 @@ These endpoints handle OAuth authentication. No Bearer token is required.
 
 ### GET /auth/providers
 
-Returns the list of configured OAuth providers with their authorization URLs.
-Secrets (`client_secret`, `token_url`, `userinfo_url`) are never exposed.
+Returns the list of configured OAuth providers that are ready, with their
+authorization URLs: `github`, `google` and OpenID Connect providers under their
+configured names. Secrets (`client_secret`, `token_url`, `userinfo_url`) are
+never exposed.
+
+An OpenID Connect provider whose discovery document the server could not read
+yet is not ready and is left out of the list. A request for the list makes the
+server read the document again, at most once every 30 seconds per provider;
+see [Authentication](authentication.md#when-the-provider-cannot-be-reached).
 
 **Auth:** None
 
@@ -241,7 +248,9 @@ Secrets (`client_secret`, `token_url`, `userinfo_url`) are never exposed.
 ]
 ```
 
-**Headers:** `Cache-Control: public, max-age=300`
+**Headers:** `Cache-Control: public, max-age=300` while every configured
+provider is ready; `Cache-Control: no-store` while one is not, so that no cache
+keeps the shorter list.
 
 ---
 
@@ -257,7 +266,7 @@ the user are revoked.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `provider` | string | Yes | OAuth provider name (e.g. `"github"`) |
+| `provider` | string | Yes | OAuth provider name: `"github"`, `"google"`, or the configured name of an OpenID Connect provider |
 | `code` | string | Yes | Authorization code from the OAuth provider |
 | `redirect_uri` | string | Yes | The redirect URI used in the authorization request |
 | `expires` | integer | No | API key expiry in days. Allowed values: `0` (permanent), `30`, `60`, `90`. Default: `90`. |
@@ -308,6 +317,8 @@ The `api_key.key` value contains the plaintext secret and is only returned once.
 | 409 | Email already registered to a different account |
 | 502 | Provider user info request failed, or the provider returned an empty user id |
 | 502 | Failed to retrieve user info from the OAuth provider |
+| 502 | OpenID Connect provider: no email, or an email the provider does not report as verified (`email not verified by provider`) while the entry requires one |
+| 503 | The named OpenID Connect provider is configured but not ready (`provider unavailable: <name>`). The provider was not called and no user was created or changed |
 
 ---
 

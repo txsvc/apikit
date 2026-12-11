@@ -5,7 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -401,5 +408,214 @@ func TestSMOKE_NewAdminCmdRegistration(t *testing.T) {
 	// Verify admin command has no RunE (parent-only, prints help).
 	if cmd.RunE != nil {
 		t.Error("admin command has RunE set; expected nil (help-only)")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// A login through an OpenID Connect provider, from the server's
+// configuration file to the user the CLI shows
+// ---------------------------------------------------------------------------
+
+// smokeIdentityProvider plays an OpenID Connect provider for one person: it
+// serves its discovery document, hands out one code, exchanges that code for
+// one access token and answers the person's claims for that token.
+type smokeIdentityProvider struct {
+	*httptest.Server
+	mu        sync.Mutex
+	discovery int
+	exchanges int
+}
+
+const (
+	smokeClientID     = "fleet-cli"
+	smokeClientSecret = "s3cret"
+	smokeCode         = "code-1"
+	smokeAccessToken  = "at-1"
+	smokeSubject      = "f3a1c9d2-0000-4000-8000-000000000001"
+)
+
+func newSmokeIdentityProvider(t *testing.T) *smokeIdentityProvider {
+	t.Helper()
+	idp := &smokeIdentityProvider{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		idp.mu.Lock()
+		idp.discovery++
+		idp.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer":                 idp.URL,
+			"authorization_endpoint": idp.URL + "/protocol/openid-connect/auth",
+			"token_endpoint":         idp.URL + "/protocol/openid-connect/token",
+			"userinfo_endpoint":      idp.URL + "/protocol/openid-connect/userinfo",
+		})
+	})
+	mux.HandleFunc("/protocol/openid-connect/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		idp.mu.Lock()
+		idp.exchanges++
+		idp.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.PostForm.Get("code") != smokeCode || r.PostForm.Get("client_id") != smokeClientID ||
+			r.PostForm.Get("client_secret") != smokeClientSecret {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"access_token":"` + smokeAccessToken + `","token_type":"Bearer"}`))
+	})
+	mux.HandleFunc("/protocol/openid-connect/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+smokeAccessToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"sub":                smokeSubject,
+			"email":              "ada@example.com",
+			"email_verified":     true,
+			"preferred_username": "ada",
+		})
+	})
+	idp.Server = httptest.NewServer(mux)
+	t.Cleanup(idp.Close)
+	return idp
+}
+
+// authenticate plays the person's browser at the provider: for an
+// authorization URL of this provider's client it redirects to the redirect
+// address with the code and the state, as the provider does after the
+// person logged in.
+func (idp *smokeIdentityProvider) authenticate(authURL string) error {
+	u, err := url.Parse(authURL)
+	if err != nil {
+		return err
+	}
+	q := u.Query()
+	if got := u.Scheme + "://" + u.Host + u.Path; got != idp.URL+"/protocol/openid-connect/auth" {
+		return fmt.Errorf("the browser was sent to %s, not to the provider's authorization endpoint", got)
+	}
+	if q.Get("client_id") != smokeClientID || q.Get("response_type") != "code" {
+		return fmt.Errorf("authorization URL %s does not ask for a code for the client", authURL)
+	}
+	redirect := q.Get("redirect_uri") + "?code=" + smokeCode + "&state=" + url.QueryEscape(q.Get("state"))
+	go func() {
+		resp, err := http.Get(redirect)
+		if err == nil {
+			resp.Body.Close()
+		}
+	}()
+	return nil
+}
+
+// TestSmoke_LoginThroughAnOpenIDConnectProvider runs the whole way of a
+// person who logs in through the organisation's provider: the server loads
+// its configuration from disk with one provider entry that names the issuer,
+// reads the discovery document, and akc login, with no --provider, goes
+// through that provider and stores the key. akc user show then prints the
+// user the login created.
+func TestSmoke_LoginThroughAnOpenIDConnectProvider(t *testing.T) {
+	idp := newSmokeIdentityProvider(t)
+
+	// The server: its configuration on disk, a database, the handlers.
+	serverConfigDir := t.TempDir()
+	serverConfig := fmt.Sprintf("[[oauth.providers]]\ntype = \"oidc\"\nname = \"keycloak\"\nissuer = %q\nclient_id = %q\nclient_secret = %q\n",
+		idp.URL, smokeClientID, smokeClientSecret)
+	if err := os.WriteFile(filepath.Join(serverConfigDir, "config.toml"), []byte(serverConfig), 0o600); err != nil {
+		t.Fatalf("write the server's config.toml: %v", err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", serverConfigDir)
+	cfg, err := apikit.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+
+	database, err := apikit.OpenDatabase(filepath.Join(t.TempDir(), "smoke.db"))
+	if err != nil {
+		t.Fatalf("OpenDatabase: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+
+	srv := apikit.NewServer(cfg, nil)
+	if err := srv.MountHandlers(database); err != nil {
+		t.Fatalf("MountHandlers: %v", err)
+	}
+	ts := httptest.NewServer(srv.Echo())
+	t.Cleanup(ts.Close)
+
+	// The CLI: its own config directory, and the provider in place of the
+	// browser.
+	savedPrefix := cli.TokenPrefix
+	cli.TokenPrefix = "oidcsmoke"
+	t.Cleanup(func() { cli.TokenPrefix = savedPrefix })
+	cliConfigDir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OIDCSMOKE_CONFIG_DIR", cliConfigDir)
+	for _, name := range []string{"ENDPOINT_URL", "API_KEY", "USER_ID", "CA_FILE"} {
+		t.Setenv(name, "")
+		t.Setenv("OIDCSMOKE_"+name, "")
+	}
+	t.Cleanup(cli.SetLoginBrowserOpener(idp.authenticate))
+
+	run := func(args ...string) (string, error) {
+		root := apikit.RootCommand()
+		root.AddCommand(apikit.LoginCmd(), apikit.UserCmd())
+		root.SilenceUsage = true
+		root.SilenceErrors = true
+		var stdout, stderr bytes.Buffer
+		root.SetOut(&stdout)
+		root.SetErr(&stderr)
+		root.SetArgs(args)
+		err := root.Execute()
+		return stdout.String(), err
+	}
+
+	// akc login, with no --provider: the server lists one provider.
+	if _, err := run("login", "--endpoint-url", ts.URL); err != nil {
+		t.Fatalf("login error = %v, want nil", err)
+	}
+
+	stored, err := cli.LoadConfig(cliConfigDir)
+	if err != nil {
+		t.Fatalf("load the CLI's config.toml: %v", err)
+	}
+	if stored.EndpointURL != ts.URL || stored.UserID == "" || stored.APIKey == "" {
+		t.Errorf("config.toml holds endpoint %q, user id %q and an API key of %d characters; want %q, a user id and a key",
+			stored.EndpointURL, stored.UserID, len(stored.APIKey), ts.URL)
+	}
+
+	// akc user show, with the stored key.
+	out, err := run("user", "show")
+	if err != nil {
+		t.Fatalf("user show error = %v, want nil (output: %s)", err, out)
+	}
+	var user struct {
+		ID         string `json:"id"`
+		Username   string `json:"username"`
+		Provider   string `json:"provider"`
+		ProviderID string `json:"provider_id"`
+	}
+	if err := json.Unmarshal([]byte(out), &user); err != nil {
+		t.Fatalf("user show printed no user: %v (output: %s)", err, out)
+	}
+	if user.Provider != "keycloak" || user.ProviderID != smokeSubject || user.Username != "ada" {
+		t.Errorf("user = %+v, want provider keycloak, provider_id %s, username ada", user, smokeSubject)
+	}
+	if user.ID != stored.UserID {
+		t.Errorf("user show printed user %q, config.toml holds %q", user.ID, stored.UserID)
+	}
+
+	var users int
+	if err := database.SqlDB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&users); err != nil {
+		t.Fatalf("count users: %v", err)
+	}
+	if users != 1 {
+		t.Errorf("users = %d, want 1", users)
+	}
+
+	idp.mu.Lock()
+	defer idp.mu.Unlock()
+	if idp.discovery != 1 || idp.exchanges != 1 {
+		t.Errorf("the provider served its discovery document %d times and %d code exchanges, want 1 and 1", idp.discovery, idp.exchanges)
 	}
 }

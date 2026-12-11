@@ -265,14 +265,15 @@ akc login [--provider <name>] [--expires <days>] [--api-key <key>] --endpoint-ur
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--provider` | string | `github` | OAuth provider name (interactive OAuth only) |
+| `--provider` | string | `""` | OAuth provider name (interactive OAuth only). Without it the provider is chosen from the server's list, see below |
 | `--expires` | int | `90` | Credential expiry in days (0, 30, 60, or 90; interactive OAuth only) |
 | `--api-key` | string | `""` | API key for non-interactive login (or `-` to read from stdin) |
 
 **Flow:**
 
 - **Interactive OAuth flow (default, when `--api-key` is omitted):**
-  1. Discovers available OAuth providers from the server
+  1. Discovers available OAuth providers from the server and chooses one
+     (see *Choice of the provider* below)
   2. Generates a cryptographic state token (32 random bytes, hex-encoded)
   3. Starts a local callback server on `127.0.0.1` (random port)
   4. Opens the authorization URL in the default browser
@@ -285,6 +286,24 @@ akc login [--provider <name>] [--expires <days>] [--api-key <key>] --endpoint-ur
   2. Validates the key against `GET /api/v1/user` on the server
   3. Saves `endpoint_url`, `user_id`, `api_key`, and `ca_file` to `config.toml`
   4. Skips browser launch, OAuth provider discovery, and callback server entirely
+
+**Choice of the provider:** the server lists its providers: `github`, `google`
+and OpenID Connect providers under the names the operator gave them, such as
+`keycloak`.
+
+| `--provider` | The server lists | The login goes through |
+|---|---|---|
+| `<name>` | `<name>` among its providers | `<name>` |
+| `<name>` | no provider of that name | none: `provider '<name>' not found` |
+| not given | exactly one provider | that provider, whatever its name |
+| not given | several, `github` among them | `github` |
+| not given | several, no `github` | none: `--provider is required: <names>`, the names sorted and separated by `, ` |
+| not given | no provider | none: `provider 'github' not found` |
+
+A login that finds no provider exits with code 2 before the browser is opened
+and leaves `config.toml` as it was. A provider the server cannot reach at the
+moment is not in its list; see
+[Authentication](authentication.md#when-the-provider-cannot-be-reached).
 
 `ca_file` is the absolute path of the CA file the login ran with (`--ca-file`
 or `<PREFIX>_CA_FILE`), or empty when there was none. See

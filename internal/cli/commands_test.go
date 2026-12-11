@@ -263,8 +263,10 @@ func TestLoginCmd_FlagDefaults(t *testing.T) {
 	if providerFlag == nil {
 		t.Fatal("--provider flag not registered on login command")
 	}
-	if providerFlag.DefValue != "github" {
-		t.Errorf("--provider default = %q, want %q", providerFlag.DefValue, "github")
+	// No default: without the flag the login chooses among the providers
+	// the server lists.
+	if providerFlag.DefValue != "" {
+		t.Errorf("--provider default = %q, want it empty", providerFlag.DefValue)
 	}
 
 	expiresFlag := cmd.Flags().Lookup("expires")

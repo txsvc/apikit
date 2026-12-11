@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -269,9 +270,17 @@ func resolveWorkspacePath(wsPath string) string {
 // through such a provider could claim a local user.
 const reservedProviderName = "local"
 
+// providerTypeOIDC is the type of a generic OpenID Connect provider entry.
+const providerTypeOIDC = "oidc"
+
+// oidcProviderName is the rule for the name of an oidc entry: it is typed
+// on a command line and stored on every user.
+var oidcProviderName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
 // validateOAuthProviders validates the [[oauth.providers]] entries.
 // Returns an error if any entry is missing required fields, carries the
-// reserved name "local", or if duplicate provider names are found.
+// reserved name "local", breaks the rules of its type, or if duplicate
+// provider names are found.
 func validateOAuthProviders(providers []ProviderConfig) error {
 	seen := make(map[string]bool)
 	for i, p := range providers {
@@ -287,10 +296,83 @@ func validateOAuthProviders(providers []ProviderConfig) error {
 		if p.ClientSecret == "" {
 			return fmt.Errorf("oauth.providers[%d] (%s): client_secret is required", i, p.Name)
 		}
+		if err := validateProviderType(p); err != nil {
+			return fmt.Errorf("oauth.providers[%d] (%s): %w", i, p.Name, err)
+		}
 		if seen[p.Name] {
 			return fmt.Errorf("oauth.providers: duplicate provider name %q", p.Name)
 		}
 		seen[p.Name] = true
 	}
 	return nil
+}
+
+// validateProviderType checks what depends on the entry's type. Without a
+// type the name picks a built-in provider; with type "oidc" the name is the
+// operator's and the endpoints come from the issuer or are written out.
+func validateProviderType(p ProviderConfig) error {
+	switch p.Type {
+	case "":
+		if p.Name != "github" && p.Name != "google" {
+			return fmt.Errorf("unknown provider: %s", p.Name)
+		}
+		if p.Issuer != "" {
+			return fmt.Errorf("issuer requires type = %q", providerTypeOIDC)
+		}
+		if p.RequireVerifiedEmail != nil {
+			return fmt.Errorf("require_verified_email requires type = %q", providerTypeOIDC)
+		}
+		return nil
+	case providerTypeOIDC:
+		return validateOIDCProvider(p)
+	default:
+		return fmt.Errorf("type must be %q or left out, got %q", providerTypeOIDC, p.Type)
+	}
+}
+
+// validateOIDCProvider checks an entry of type "oidc".
+func validateOIDCProvider(p ProviderConfig) error {
+	if !oidcProviderName.MatchString(p.Name) {
+		return fmt.Errorf("name must be 1 to 32 characters of a-z, 0-9, - and _, starting with a letter")
+	}
+	if p.Name == "github" || p.Name == "google" {
+		return fmt.Errorf("name %q cannot be used with type = %q", p.Name, providerTypeOIDC)
+	}
+
+	urls := []struct{ key, value string }{
+		{"issuer", p.Issuer},
+		{"authorize_url", p.AuthorizeURL},
+		{"token_url", p.TokenURL},
+		{"userinfo_url", p.UserinfoURL},
+	}
+	if p.Issuer == "" && (p.AuthorizeURL == "" || p.TokenURL == "" || p.UserinfoURL == "") {
+		return fmt.Errorf("issuer, or all of authorize_url, token_url and userinfo_url, is required")
+	}
+	for _, u := range urls {
+		if u.value == "" {
+			continue
+		}
+		if err := ValidateProviderURL(u.value); err != nil {
+			return fmt.Errorf("%s %w", u.key, err)
+		}
+	}
+	return nil
+}
+
+// ValidateProviderURL checks a URL of an OpenID Connect provider: it must be
+// an absolute URL with a host, over https, or over http when the host is
+// localhost or 127.0.0.1.
+func ValidateProviderURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("must be an absolute URL, got %q", raw)
+	}
+	switch {
+	case u.Scheme == "https":
+		return nil
+	case u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"):
+		return nil
+	default:
+		return fmt.Errorf("must be an https URL, or http on localhost or 127.0.0.1, got %q", raw)
+	}
 }

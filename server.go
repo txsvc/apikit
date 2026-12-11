@@ -352,7 +352,9 @@ func (s *Server) MountHandlers(database *DB, permissions ...Permission) error {
 	}
 	// Provider token/userinfo calls run inside the unauthenticated callback
 	// handler; a hung provider must not tie up server goroutines indefinitely.
-	registry, err := oauth.BuildRegistryFromConfig(oauthProviders, &http.Client{Timeout: oauthProviderTimeout})
+	// An OpenID Connect provider whose discovery document cannot be read is
+	// no error: the server starts without it and logs why.
+	registry, err := oauth.BuildRegistryFromConfig(oauthProviders, &http.Client{Timeout: oauthProviderTimeout}, oauth.WithLogger(s.echo.Logger))
 	if err != nil {
 		return err
 	}

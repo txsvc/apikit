@@ -998,6 +998,51 @@ func TestMountHandlers_NoPermissions(t *testing.T) {
 	}
 }
 
+// TestMountHandlers_UnreachableOIDCProviderStillServes verifies that a server
+// whose OpenID Connect provider cannot be reached mounts its handlers all
+// the same and serves a request that needs no provider.
+func TestMountHandlers_UnreachableOIDCProviderStillServes(t *testing.T) {
+	database, err := apikit.OpenDatabase(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	adminToken := "ak_admin_" + strings.Repeat("ab", 32)
+	if _, err := database.SqlDB.Exec(
+		`INSERT INTO admin_config (key, value) VALUES ('admin_token_hash', ?)`,
+		sha256Hex(adminToken),
+	); err != nil {
+		t.Fatalf("insert admin token hash: %v", err)
+	}
+
+	// A port nothing listens on.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer := "http://" + listener.Addr().String()
+	listener.Close()
+
+	cfg := buildTestConfig(0)
+	cfg.OAuth.Providers = []config.ProviderConfig{{
+		Type: "oidc", Name: "sso", ClientID: "cid", ClientSecret: "csec", Issuer: issuer,
+	}}
+	srv := apikit.NewServer(cfg, nil)
+
+	if err := srv.MountHandlers(database); err != nil {
+		t.Fatalf("MountHandlers error = %v, want nil", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/users", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec := httptest.NewRecorder()
+	srv.Echo().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("GET /api/v1/users: status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+}
+
 // runAKC runs the akc command tree, as a consuming project assembles it,
 // against a server, and returns what it printed and the command's error.
 func runAKC(t *testing.T, endpointURL, apiKey string, args ...string) (string, error) {

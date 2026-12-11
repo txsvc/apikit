@@ -17,7 +17,7 @@ apikit is designed to be used as a library. Import the root package, call three 
 - **Middleware stack** -- panic recovery, request IDs, security headers, structured logging, body size limits, content-type enforcement
 - **Health probes** -- `/healthz` (liveness), `/readyz` (readiness), `/version`
 - **Three credential types** -- admin tokens, API keys, and personal access tokens (PATs)
-- **OAuth integration** -- browser-based login flow with GitHub support (extensible via the `Provider` interface)
+- **OAuth integration** -- browser-based login through GitHub, Google, or any OpenID Connect provider such as Keycloak, chosen in the configuration
 - **Permission-scoped PATs** -- fine-grained access control with a registry of `resource:action` pairs
 - **User and organization management** -- full CRUD with admin endpoints, blocking, role promotion/demotion
 - **Consistent JSON error envelope** -- `{"error": {"code": N, "message": "..."}}`
@@ -102,7 +102,7 @@ internal/
   db/                     # SQLite database layer, schema, transactions
   auth/                   # Auth middleware, credential validation, permissions
   authctx/                # Shared auth context types (breaks import cycle)
-  oauth/                  # OAuth provider interface, GitHub provider, callback flow
+  oauth/                  # OAuth provider interface, GitHub, Google and OpenID Connect providers, callback flow
   handlers/               # HTTP handlers for users, orgs, PATs
   keys/                   # API key generation and key handlers
   bootstrap/              # First-boot admin seeding, token rotation
@@ -142,6 +142,14 @@ client_secret = ""
 authorize_url = ""       # Defaults to GitHub's OAuth URL if empty
 token_url = ""           # Defaults to GitHub's token URL if empty
 userinfo_url = ""        # Defaults to GitHub's user API if empty
+
+# Any OpenID Connect provider, such as a Keycloak realm, under a name you choose:
+# [[oauth.providers]]
+# type = "oidc"
+# name = "keycloak"
+# issuer = "https://sso.example.com/realms/fleet"
+# client_id = ""
+# client_secret = ""
 ```
 
 ### Database Path Resolution

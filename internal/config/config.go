@@ -30,6 +30,18 @@ type ProviderConfig struct {
 	AuthorizeURL string `toml:"authorize_url"`
 	TokenURL     string `toml:"token_url"`
 	UserinfoURL  string `toml:"userinfo_url"`
+
+	// Type is "oidc" for a generic OpenID Connect provider. Left out, the
+	// name picks the built-in implementation: "github" or "google".
+	Type string `toml:"type"`
+	// Issuer is the OpenID Connect issuer URL of an oidc entry. The
+	// endpoints the entry does not write are read from its discovery
+	// document at <issuer>/.well-known/openid-configuration.
+	Issuer string `toml:"issuer"`
+	// RequireVerifiedEmail says whether an oidc entry refuses a login whose
+	// email the provider does not report as verified. Left out (nil), it
+	// is true.
+	RequireVerifiedEmail *bool `toml:"require_verified_email"`
 }
 
 // ServerConfig holds HTTP server settings.

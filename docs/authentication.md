@@ -349,7 +349,7 @@ Any OAuth provider must implement four methods:
 
 | Method | Purpose |
 |---|---|
-| `Name()` | Returns the provider identifier (e.g. `"github"`), used as the registry key and stored in the `users.provider` column |
+| `Name()` | Returns the provider identifier (`"github"`, `"google"`, or the configured name of an OpenID Connect provider), used as the registry key and stored in the `users.provider` column |
 | `AuthorizeURL(state, redirectURI)` | Constructs the OAuth authorization URL with provider-specific parameters |
 | `Exchange(ctx, code, redirectURI)` | Exchanges an authorization code for an access token |
 | `UserInfo(ctx, accessToken)` | Retrieves user identity (username, email, provider ID) |
@@ -360,20 +360,124 @@ Any OAuth provider must implement four methods:
 |---|---|---|---|---|
 | GitHub | `user:email` | `login` | `email` (with `/user/emails` fallback) | `id` (numeric, converted to string) |
 | Google | `openid email profile` | `name` (with `given_name` fallback) | `email` | `sub` (string) |
+| OpenID Connect (`type = "oidc"`) | `openid email profile` | `preferred_username`, then `name` | `email`, which `email_verified` must confirm | `sub` (string) |
+
+Providers come from the `[[oauth.providers]]` entries of the configuration
+only; see [Configuration](configuration.md#oauthproviders).
+
+### OpenID Connect providers
+
+An entry with `type = "oidc"` lets people log in through any OpenID Connect
+provider, such as a Keycloak realm, under a name the operator chooses. A user
+who logs in this way carries that name as `provider` and the provider's
+subject identifier (`sub`) as `provider_id`.
+
+The flow is the authorization code flow with a client secret, the same as for
+GitHub and Google. The server sends the client id and secret in the form body
+of the token request, then reads the user's claims from the userinfo endpoint
+with the access token. It verifies no ID token and fetches no signing keys;
+PKCE and `nonce` are not used.
+
+| Claim | Use |
+|---|---|
+| `sub` | `provider_id`. Must be a non-empty string, else the login is refused with 502. |
+| `email` | The user's email. Missing or empty, the login is refused with 502 `failed to retrieve user info from provider`. |
+| `email_verified` | Must be the JSON boolean `true`, unless the entry says `require_verified_email = false`. Absent, `false`, or any other value, the string `"true"` among them, the login is refused with 502 `email not verified by provider`. |
+| `preferred_username` | The username. |
+| `name` | The username when `preferred_username` is missing or empty. With neither, the username is `<provider>-<provider_id>`. |
+
+The provider decides who may use the client; whoever it lets through becomes a
+user. Login cannot be limited to a group, role or claim.
+
+To trust a provider whose certificate comes from a private certificate
+authority, add that authority to the system's trust store of the server's
+host. On Linux the Go runtime also reads `SSL_CERT_FILE` and `SSL_CERT_DIR`.
+
+#### Discovery
+
+When an entry names an `issuer` and does not write all three endpoints, the
+server reads `<issuer>/.well-known/openid-configuration` when it starts,
+waiting at most 10 seconds; the documents of several providers are read at the
+same time. The document is accepted when:
+
+- the answer has status 200 and is JSON;
+- its `issuer` equals the configured one (a trailing `/` on either is ignored);
+- it holds every endpoint the entry does not write (`authorization_endpoint`,
+  `token_endpoint`, `userinfo_endpoint`), each over `https`, or over `http` on
+  `localhost` or `127.0.0.1`.
+
+An endpoint written in the entry wins over the discovered one. An accepted
+document is not read again while the server runs.
+
+#### When the provider cannot be reached
+
+A document that cannot be read or is not accepted does not keep the server
+from starting. The server logs a warning with the provider's name and the
+reason, and the provider is *not ready*:
+
+- `GET /auth/providers` leaves it out, and that answer carries
+  `Cache-Control: no-store` instead of `public, max-age=300`, so that no cache
+  keeps the shorter list after the provider came back.
+- `POST /auth/callback` for it answers 503 `provider unavailable: <name>`.
+  The provider is not called and no user is created or changed.
+- Every other request, with an API key, a token or another provider, is served
+  as usual.
+
+The server reads the document again when a request lists the providers or
+names the provider, at most once every 30 seconds per provider, counted from
+the start of the last read. There is no background work. The request that
+reads an accepted document already sees the provider as ready, so a provider
+that comes back is usable within 30 seconds.
+
+#### Setting up a Keycloak client
+
+In the realm people log in through, create a client for the service:
+
+1. An OpenID Connect client that is confidential (it authenticates with a
+   client secret) and has the standard flow, the authorization code flow,
+   enabled. Its secret is the entry's `client_secret`.
+2. A valid redirect address on the loopback interface with any port:
+   `akc login` receives the code at `http://127.0.0.1:<port>/callback`, on a
+   port chosen for each login.
+3. The scopes `email` and `profile` granted to the client. The server asks for
+   `openid email profile`.
+
+Then name the realm in the server's configuration:
+
+```toml
+[[oauth.providers]]
+type = "oidc"
+name = "keycloak"
+issuer = "https://sso.example.com/realms/fleet"
+client_id = "fleet-cli"
+client_secret = "${KEYCLOAK_CLIENT_SECRET}"
+```
+
+`akc login` then logs in through it; with several providers configured, name
+it: `akc login --provider keycloak`.
+
+What was checked against a Keycloak: the discovery document of a realm, with
+its `issuer` and the three endpoints. Not tried against a Keycloak: a whole
+login, whether the userinfo endpoint answers `email_verified`, and whether a
+client accepts a loopback redirect address with any port, or how such an
+address is written in the client's settings. If logins are
+refused with `email not verified by provider` although the emails are
+verified, the provider does not report the verification;
+`require_verified_email = false` in the entry accepts the email as it is.
 
 ### Provider discovery
 
-`GET /auth/providers` returns the list of configured providers with their authorization URLs. This endpoint is unauthenticated and cached for 5 minutes (`Cache-Control: public, max-age=300`). Secrets (`client_secret`, `token_url`, `userinfo_url`) are excluded from the response.
+`GET /auth/providers` returns the list of configured providers that are ready, with their authorization URLs. This endpoint is unauthenticated and cached for 5 minutes (`Cache-Control: public, max-age=300`); while an OpenID Connect provider is not ready it is sent with `Cache-Control: no-store` (see [When the provider cannot be reached](#when-the-provider-cannot-be-reached)). Secrets (`client_secret`, `token_url`, `userinfo_url`) are excluded from the response.
 
 ### Callback flow
 
 `POST /auth/callback` implements the full code exchange, user upsert, and key generation sequence:
 
-1. **Parse and validate** the request body: `provider`, `code`, and `redirect_uri` are required. `expires` defaults to 90 days.
+1. **Parse and validate** the request body: `provider`, `code`, and `redirect_uri` are required. `expires` defaults to 90 days. An unknown provider is refused with 400; a configured OpenID Connect provider that is not ready with 503 `provider unavailable: <name>`.
 2. **Redirect URI validation.** The redirect URI must be either `http://localhost:<port>/*` (HTTPS on localhost is rejected) or match the scheme and host of the configured `external_url`.
 3. **Code exchange.** Call `provider.Exchange()` to obtain an access token. Failure returns 401.
-4. **User info retrieval.** Call `provider.UserInfo()` to get the user's identity. Failure returns 502. Empty email is rejected with 400. An empty provider user id is rejected with 502: `(provider, provider_id)` is the key that binds a login to a local account, so an empty id can never be accepted. The built-in providers also reject a missing GitHub `id` or Google `sub` themselves.
-5. **Username derivation.** The provider-supplied username (GitHub `login`, Google `name`) is used as-is when present. If it is empty, `<provider>-<provider_id>` is used instead so that no user is ever stored with an empty username.
+4. **User info retrieval.** Call `provider.UserInfo()` to get the user's identity. Failure returns 502. Empty email is rejected with 400. An empty provider user id is rejected with 502: `(provider, provider_id)` is the key that binds a login to a local account, so an empty id can never be accepted. The built-in providers also reject a missing GitHub `id` or Google `sub` themselves. An OpenID Connect provider rejects a missing `sub` or `email`, and an email that is not verified, with 502.
+5. **Username derivation.** The provider-supplied username (GitHub `login`, Google `name`, OpenID Connect `preferred_username` or `name`) is used as-is when present. If it is empty, `<provider>-<provider_id>` is used instead so that no user is ever stored with an empty username.
 6. **Database transaction** (user upsert + key generation):
    - **Existing user:** Look up by `(provider, provider_id)`. If `status == "blocked"`, return 403. Otherwise, update `username`, `email`, and `updated_at`. If the new username is already owned by a different account, the existing username is kept and only `email` and `updated_at` are refreshed, so a provider-side rename can never lock a user out.
    - **New user:** Insert with `role = "user"` and `status = "active"`. `username` is globally unique but provider display names are not, so on a username collision the insert is retried with a numeric suffix (`alice`, `alice-2`, `alice-3`, ... up to ten attempts). Check auto-promotion (see below).
