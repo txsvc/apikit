@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -593,5 +594,104 @@ func TestCmdClient_DoRequest_CallerLongerDeadlineNotOverridden(t *testing.T) {
 	// Since caller deadline is respected, elapsed should be >= 150ms.
 	if elapsed < 150*time.Millisecond {
 		t.Fatalf("caller deadline was prematurely canceled by defaultRequestTimeout: took %v (expected >= 150ms)", elapsed)
+	}
+}
+
+// TestRootClient_WithoutCAFileSendsAsBefore verifies that with no CA file
+// set the client the root command puts in the context sends its request to
+// an http endpoint and returns the server's answer.
+func TestRootClient_WithoutCAFileSendsAsBefore(t *testing.T) {
+	setupCATestEnv(t)
+	var gotAuth string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		caTestAPI.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+
+	stdout, _, err := runCLITree(t, caTestProjectCmds(), "widgets", "--endpoint-url", server.URL, "--api-key", "k")
+
+	if err != nil {
+		t.Fatalf("the command failed: %v\nstdout: %s", err, stdout)
+	}
+	assertSameJSON(t, stdout, `{"widgets":["gear"]}`)
+	if gotAuth != "Bearer k" {
+		t.Errorf("Authorization = %q, want %q", gotAuth, "Bearer k")
+	}
+}
+
+// TestCAFileIgnoredForHTTPEndpoint verifies that with an http endpoint the
+// CA file setting is ignored: a path that names no file is no error, and the
+// request is sent as with no CA file.
+func TestCAFileIgnoredForHTTPEndpoint(t *testing.T) {
+	tests := []struct {
+		command []string
+		request string
+		// check inspects the command's stdout.
+		check func(t *testing.T, stdout string)
+	}{
+		{
+			command: []string{"user", "show", "--api-key", "k"},
+			request: "GET /api/v1/user",
+			check: func(t *testing.T, stdout string) {
+				assertSameJSON(t, stdout, `{"id":"u1","username":"alice"}`)
+			},
+		},
+		{
+			command: []string{"version"},
+			request: "GET /version",
+			check: func(t *testing.T, stdout string) {
+				var out versionOutputJSON
+				if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+					t.Fatalf("stdout is not the version object: %v\nstdout: %s", err, stdout)
+				}
+				if out.ServerVersion == nil || out.ServerVersion.Commit != "c" {
+					t.Errorf("server_version = %+v, want the server's answer", out.ServerVersion)
+				}
+			},
+		},
+		{
+			command: []string{"login", "--api-key", "k"},
+			request: "GET /api/v1/user",
+			check: func(t *testing.T, stdout string) {
+				var user map[string]any
+				if err := json.Unmarshal([]byte(stdout), &user); err != nil {
+					t.Fatalf("stdout is not the user: %v\nstdout: %s", err, stdout)
+				}
+				if user["id"] != "u1" || user["username"] != "alice" {
+					t.Errorf("user = %v, want the server's answer", user)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.command[0], func(t *testing.T) {
+			setupCATestEnv(t)
+			var mu sync.Mutex
+			var requests []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				requests = append(requests, r.Method+" "+r.URL.Path)
+				mu.Unlock()
+				caTestAPI.ServeHTTP(w, r)
+			}))
+			defer server.Close()
+
+			args := append(append([]string{}, tt.command...),
+				"--endpoint-url", server.URL, "--ca-file", "/nonexistent/ca.pem")
+			stdout, _, err := runCLITree(t, nil, args...)
+
+			if err != nil {
+				t.Fatalf("the command failed: %v\nstdout: %s", err, stdout)
+			}
+			mu.Lock()
+			got := append([]string(nil), requests...)
+			mu.Unlock()
+			if len(got) != 1 || got[0] != tt.request {
+				t.Errorf("requests the server received = %v, want [%s]", got, tt.request)
+			}
+			tt.check(t, stdout)
+		})
 	}
 }

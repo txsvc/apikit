@@ -55,7 +55,8 @@ func CLIExitCode(err error) int { return cli.ExitCode(err) }
 // Custom commands should retrieve the client from the Cobra context via
 // CLIClientFromCmd rather than constructing one directly — this ensures
 // the client inherits credentials resolved by apikit's PersistentPreRunE
-// (config file, environment variables, and CLI flags).
+// (config file, environment variables, and CLI flags), and the CA file
+// setting with them.
 type CLIClient = cli.CmdClient
 
 // CLIError represents a client-side or API error with an integer code and
@@ -66,6 +67,12 @@ type CLIError = cli.CmdError
 // NewCLIClient constructs a CLIClient with the given endpoint URL and API
 // key. Prefer CLIClientFromCmd for commands registered on apikit's root
 // command tree — it automatically uses resolved credentials.
+//
+// A client built here does not carry the CA file setting (--ca-file,
+// <PREFIX>_CA_FILE, ca_file in config.toml): it verifies a server's
+// certificate against the system's certificate authorities alone. Only the
+// client from the command tree, which CLIClientFromCmd returns, trusts the
+// CA file.
 func NewCLIClient(endpointURL, apiKey string) *CLIClient {
 	return cli.NewCmdClient(endpointURL, apiKey)
 }
@@ -80,6 +87,14 @@ func NewCLIError(code int, message string) *CLIError {
 // after resolving credentials from flags, environment variables, and the
 // config file. Returns an error if no client is available (e.g., the user
 // has not run "login" yet).
+//
+// The client carries the CA file setting: when a CA file is set and the
+// endpoint URL begins with https://, its requests accept a server
+// certificate signed by a CA of that file as well as one the system trusts,
+// with no code in the command. A server certificate that fails verification
+// makes DoRequest and DoRequestRaw return a CLIError with code 2 and the
+// message "server certificate is not trusted: <endpoint_url>: <reason>";
+// the request and its credential are not sent.
 func CLIClientFromCmd(cmd *cobra.Command) (*CLIClient, error) {
 	return cli.NewAuthenticatedCmdClient(cmd)
 }

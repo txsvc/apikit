@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 )
@@ -57,4 +60,50 @@ func caTrustPool(endpointURL, caFile string) (*x509.CertPool, error) {
 		return nil, nil
 	}
 	return buildTrustPool(systemCertPool(), caFile)
+}
+
+// trustingHTTPClient returns the HTTP client to send requests to
+// endpointURL with. When a CA file is set and the endpoint is an https one,
+// the client verifies the server's certificate against the system's
+// authorities and those of the file; otherwise it is http.DefaultClient.
+// The error is that of an unusable CA file.
+func trustingHTTPClient(endpointURL, caFile string) (*http.Client, error) {
+	pool, err := caTrustPool(endpointURL, caFile)
+	if err != nil {
+		return nil, err
+	}
+	if pool == nil {
+		return http.DefaultClient, nil
+	}
+
+	// A copy of the default transport, so that proxies, timeouts and HTTP/2
+	// behave as they do without a CA file.
+	var transport *http.Transport
+	if def, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = def.Clone()
+	} else {
+		transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{}
+	}
+	transport.TLSClientConfig.RootCAs = pool
+	return &http.Client{Transport: transport}, nil
+}
+
+// untrustedCertificateError returns the error "server certificate is not
+// trusted: <endpoint_url>: <reason>" when err is a failed verification of
+// the server's certificate during the TLS handshake: an unknown authority,
+// an expired certificate, a name that does not match. It returns nil for
+// every other error.
+func untrustedCertificateError(endpointURL string, err error) error {
+	var certErr *tls.CertificateVerificationError
+	if !errors.As(err, &certErr) {
+		return nil
+	}
+	reason := certErr.Error()
+	if certErr.Err != nil {
+		reason = certErr.Err.Error()
+	}
+	return fmt.Errorf("server certificate is not trusted: %s: %s", endpointURL, reason)
 }

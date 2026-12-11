@@ -42,6 +42,11 @@ var defaultRequestTimeout = 30 * time.Second
 
 // NewCmdClient constructs a CmdClient for making authenticated API calls.
 // Custom CLI commands that bypass PersistentPreRunE can use this directly.
+//
+// A client built here verifies a server's certificate against the system's
+// certificate authorities alone. The CA file setting (--ca-file) reaches
+// only the client the root command puts in a command's context, which
+// NewAuthenticatedCmdClient returns.
 func NewCmdClient(endpointURL, apiKey string) *CmdClient {
 	return &CmdClient{
 		endpointURL: endpointURL,
@@ -139,6 +144,17 @@ func CmdHandleError(cmd *cobra.Command, err error) error {
 	return &printedError{err}
 }
 
+// transportError turns the error of a request that got no response into the
+// client error to report. A server certificate that failed verification
+// gives "server certificate is not trusted: <endpoint_url>: <reason>"; every
+// other error keeps its message.
+func (c *CmdClient) transportError(err error) *CmdError {
+	if certErr := untrustedCertificateError(c.endpointURL, err); certErr != nil {
+		return &CmdError{code: 2, message: certErr.Error()}
+	}
+	return &CmdError{code: 2, message: err.Error()}
+}
+
 // DoRequest performs an authenticated HTTP request and returns the decoded
 // response body. On 4xx/5xx responses, it decodes the error envelope and
 // returns a *CmdError. The caller prints the result or error envelope.
@@ -181,7 +197,7 @@ func (c *CmdClient) DoRequest(ctx context.Context, method, path string, body any
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, &CmdError{code: 2, message: err.Error()}
+		return nil, c.transportError(err)
 	}
 	defer resp.Body.Close()
 
@@ -259,7 +275,7 @@ func (c *CmdClient) DoRequestRaw(ctx context.Context, method, path string, body 
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, 0, &CmdError{code: 2, message: err.Error()}
+		return nil, 0, c.transportError(err)
 	}
 	defer resp.Body.Close()
 

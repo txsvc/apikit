@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1231,5 +1232,150 @@ func TestSmokeCAFileWithoutCertificateFailsBeforeAnyConnection(t *testing.T) {
 				t.Errorf("requests reached the handler: %v", got)
 			}
 		})
+	}
+}
+
+// caTestAPI answers the requests of the commands the CA file tests run.
+var caTestAPI = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/v1/user":
+		_, _ = w.Write([]byte(`{"id":"u1","username":"alice"}`))
+	case "GET /api/v1/users":
+		_, _ = w.Write([]byte(`[{"id":"u1","username":"alice"}]`))
+	case "GET /api/v1/widgets":
+		_, _ = w.Write([]byte(`{"widgets":["gear"]}`))
+	case "GET /version":
+		_, _ = w.Write([]byte(`{"go_version":"go1.27","build_time":"t","commit":"c","mount_point":"/api/v1"}`))
+	default:
+		http.NotFound(w, r)
+	}
+})
+
+// caTestProjectCmds returns two commands as a consuming project writes them:
+// both take the client the root command put in the context, one sends its
+// request with DoRequest and one with DoRequestRaw.
+func caTestProjectCmds() []*cobra.Command {
+	annotations := map[string]string{"auth": "api_key", "method": "GET", "path": "/widgets"}
+	return []*cobra.Command{
+		makeSmokeLeafCmd("widgets", annotations, func(cmd *cobra.Command, _ []string) error {
+			client, err := NewAuthenticatedCmdClient(cmd)
+			if err != nil {
+				return CmdHandleError(cmd, err)
+			}
+			result, err := client.DoRequest(cmd.Context(), http.MethodGet, "/widgets", nil)
+			if err != nil {
+				return CmdHandleError(cmd, err)
+			}
+			return CmdPrintJSON(cmd, result)
+		}),
+		makeSmokeLeafCmd("widgets-raw", annotations, func(cmd *cobra.Command, _ []string) error {
+			client, err := NewAuthenticatedCmdClient(cmd)
+			if err != nil {
+				return CmdHandleError(cmd, err)
+			}
+			body, _, err := client.DoRequestRaw(cmd.Context(), http.MethodGet, "/widgets", nil)
+			if err != nil {
+				return CmdHandleError(cmd, err)
+			}
+			_, err = cmd.OutOrStdout().Write(body)
+			return err
+		}),
+	}
+}
+
+// assertSameJSON fails the test unless got and want are the same JSON value.
+func assertSameJSON(t *testing.T, got, want string) {
+	t.Helper()
+	var g, w any
+	if err := json.Unmarshal([]byte(got), &g); err != nil {
+		t.Fatalf("output is not JSON: %v\noutput: %s", err, got)
+	}
+	if err := json.Unmarshal([]byte(want), &w); err != nil {
+		t.Fatalf("expected value is not JSON: %v", err)
+	}
+	if !reflect.DeepEqual(g, w) {
+		t.Errorf("output = %s, want %s", strings.TrimSpace(got), want)
+	}
+}
+
+// TestSmokeCommandsTrustTheCAFile verifies that a built-in command, an admin
+// command and a consuming project's commands complete their request against
+// a server whose certificate is signed by a CA of the CA file, and send
+// their credential.
+func TestSmokeCommandsTrustTheCAFile(t *testing.T) {
+	tests := []struct {
+		command []string
+		want    string
+	}{
+		{command: []string{"user", "show"}, want: `{"id":"u1","username":"alice"}`},
+		{command: []string{"admin", "users", "list"}, want: `[{"id":"u1","username":"alice"}]`},
+		{command: []string{"widgets"}, want: `{"widgets":["gear"]}`},
+		{command: []string{"widgets-raw"}, want: `{"widgets":["gear"]}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.command, " "), func(t *testing.T) {
+			setupCATestEnv(t)
+			srv := startTLSTestServer(t, caTestAPI)
+
+			args := append(append([]string{}, tt.command...),
+				"--endpoint-url", srv.URL, "--api-key", "k", "--ca-file", srv.caFile)
+			stdout, _, err := runCLITree(t, caTestProjectCmds(), args...)
+
+			if err != nil {
+				t.Fatalf("the command failed: %v\nstdout: %s", err, stdout)
+			}
+			assertSameJSON(t, stdout, tt.want)
+			if got := srv.authHeaders(); len(got) != 1 || got[0] != "Bearer k" {
+				t.Errorf("Authorization headers the server saw = %q, want one %q", got, "Bearer k")
+			}
+		})
+	}
+}
+
+// TestSmokeUntrustedServerCertificateSendsNoRequest verifies that a command
+// against a server whose certificate no trusted CA signed, with no CA file
+// or with one of another CA, fails with exit code 2 and an envelope that
+// names the endpoint, and that no request, and so no credential, reaches the
+// server's handler.
+func TestSmokeUntrustedServerCertificateSendsNoRequest(t *testing.T) {
+	otherCA := writeTestFile(t, t.TempDir(), "other.pem", newTestCA(t, "another CA").pem)
+
+	settings := []struct {
+		name string
+		args []string
+	}{
+		{name: "no CA file"},
+		{name: "CA file of another CA", args: []string{"--ca-file", otherCA}},
+	}
+	commands := [][]string{{"user", "show"}, {"admin", "users", "list"}, {"widgets-raw"}}
+
+	for _, setting := range settings {
+		for _, command := range commands {
+			t.Run(setting.name+"/"+strings.Join(command, " "), func(t *testing.T) {
+				setupCATestEnv(t)
+				srv := startTLSTestServer(t, caTestAPI)
+
+				args := append(append([]string{}, command...), "--endpoint-url", srv.URL, "--api-key", "k")
+				args = append(args, setting.args...)
+				stdout, _, err := runCLITree(t, caTestProjectCmds(), args...)
+
+				if code := ExitCode(err); code != 2 {
+					t.Errorf("exit code = %d, want 2 (error: %v)", code, err)
+				}
+				var env errorEnvelope
+				if jsonErr := json.Unmarshal([]byte(stdout), &env); jsonErr != nil {
+					t.Fatalf("stdout is not one error envelope: %v\nstdout: %s", jsonErr, stdout)
+				}
+				wantPrefix := "server certificate is not trusted: " + srv.URL + ": "
+				if !strings.HasPrefix(env.Error.Message, wantPrefix) || len(env.Error.Message) == len(wantPrefix) {
+					t.Errorf("message = %q, want %q followed by a reason", env.Error.Message, wantPrefix)
+				}
+				if got := srv.requests(); len(got) != 0 {
+					t.Errorf("requests reached the handler: %v (Authorization: %q)", got, srv.authHeaders())
+				}
+			})
+		}
 	}
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/spf13/cobra"
 )
@@ -125,12 +126,19 @@ func RootCommand() *cobra.Command {
 			caConfig = cfg.CAFile
 		}
 		caFile := resolveCAFile(caFlag, caChanged, caConfig)
-		if _, err := caTrustPool(endpointURL, caFile); err != nil {
+		httpClient, err := trustingHTTPClient(endpointURL, caFile)
+		if err != nil {
 			return err
 		}
 
-		// Construct the API client.
+		// Construct the API client. With a CA file in use it sends its
+		// requests through the client that trusts the file's authorities,
+		// and so do the admin runners and a project's own commands, which
+		// all send through it.
 		client := newAPIClient(endpointURL, apiKey)
+		if c, ok := client.(*CmdClient); ok && httpClient != http.DefaultClient {
+			c.httpClient = httpClient
+		}
 
 		// For admin commands, wrap the client in the appropriate Runner
 		// so admin command RunE functions can type-assert it.

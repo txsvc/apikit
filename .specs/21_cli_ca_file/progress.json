@@ -3,7 +3,7 @@
   "spec_id": "21",
   "spec_name": "cli_ca_file",
   "schema_version": 3,
-  "updated_at": "2026-12-11T07:03:01Z",
+  "updated_at": "2026-12-11T07:05:10Z",
   "tasks": [
     {
       "id": 1,
@@ -88,7 +88,67 @@
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestSmokeCommandsTrustTheCAFile",
+              "failed": {
+                "at": "2026-12-11T07:04:00Z",
+                "tree": "7edeb95a01d644264d39af6e71721be95bf9e455"
+              },
+              "passed": {
+                "at": "2026-12-11T07:05:10Z",
+                "tree": "e12ed7b75cba54f8d509af39294f1758c4edcbd6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestSmokeUntrustedServerCertificateSendsNoRequest",
+              "failed": {
+                "at": "2026-12-11T07:04:00Z",
+                "tree": "7edeb95a01d644264d39af6e71721be95bf9e455"
+              },
+              "passed": {
+                "at": "2026-12-11T07:05:10Z",
+                "tree": "e12ed7b75cba54f8d509af39294f1758c4edcbd6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "no_red": "the criterion asks that nothing changes when no CA file is set; the client already sends over http with the system's authorities, so the test passes before the change and guards it afterwards",
+          "tests": [
+            {
+              "test": "./internal/cli:TestRootClient_WithoutCAFileSendsAsBefore",
+              "passed": {
+                "at": "2026-12-11T07:05:10Z",
+                "tree": "e12ed7b75cba54f8d509af39294f1758c4edcbd6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "no_red": "task 1 already skips the CA file for an endpoint that is not https in the pre-run step, and login and version do not read the setting yet, so the test passes before this task; it guards the behaviour through tasks 2 and 3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestCAFileIgnoredForHTTPEndpoint",
+              "passed": {
+                "at": "2026-12-11T07:05:10Z",
+                "tree": "e12ed7b75cba54f8d509af39294f1758c4edcbd6"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
