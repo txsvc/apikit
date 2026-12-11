@@ -3,11 +3,135 @@
   "spec_id": "22",
   "spec_name": "oidc_provider",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-11T08:47:49Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestConfig_FaultyProviderEntryIsRefused",
+              "failed": {
+                "at": "2026-12-11T08:46:38Z",
+                "tree": "2facb856147a80d4f6f64977f564f886eb635a67"
+              },
+              "passed": {
+                "at": "2026-12-11T08:47:49Z",
+                "tree": "f4c18f7640cc2164b6c710fd27928643f9a588cd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestConfig_FaultyProviderEntryIsRefused",
+              "failed": {
+                "at": "2026-12-11T08:46:38Z",
+                "tree": "2facb856147a80d4f6f64977f564f886eb635a67"
+              },
+              "passed": {
+                "at": "2026-12-11T08:47:49Z",
+                "tree": "f4c18f7640cc2164b6c710fd27928643f9a588cd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestConfig_FaultyProviderEntryIsRefused",
+              "failed": {
+                "at": "2026-12-11T08:46:38Z",
+                "tree": "2facb856147a80d4f6f64977f564f886eb635a67"
+              },
+              "passed": {
+                "at": "2026-12-11T08:47:49Z",
+                "tree": "f4c18f7640cc2164b6c710fd27928643f9a588cd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.6",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestConfig_FaultyProviderEntryIsRefused",
+              "failed": {
+                "at": "2026-12-11T08:46:38Z",
+                "tree": "2facb856147a80d4f6f64977f564f886eb635a67"
+              },
+              "passed": {
+                "at": "2026-12-11T08:47:49Z",
+                "tree": "f4c18f7640cc2164b6c710fd27928643f9a588cd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.7",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestConfig_FaultyProviderEntryIsRefused",
+              "failed": {
+                "at": "2026-12-11T08:46:38Z",
+                "tree": "2facb856147a80d4f6f64977f564f886eb635a67"
+              },
+              "passed": {
+                "at": "2026-12-11T08:47:49Z",
+                "tree": "f4c18f7640cc2164b6c710fd27928643f9a588cd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.8",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestConfig_FaultyProviderEntryIsRefused",
+              "failed": {
+                "at": "2026-12-11T08:46:38Z",
+                "tree": "2facb856147a80d4f6f64977f564f886eb635a67"
+              },
+              "passed": {
+                "at": "2026-12-11T08:47:49Z",
+                "tree": "f4c18f7640cc2164b6c710fd27928643f9a588cd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.1",
+          "no_red": "the test does not compile without the three new fields of the entry type, and with the fields alone a valid oidc entry already loads, because loading it needs no check; the refusals that give the keys their meaning are the red tests of this task",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestConfig_OIDCProviderEntriesLoad",
+              "passed": {
+                "at": "2026-12-11T08:47:49Z",
+                "tree": "f4c18f7640cc2164b6c710fd27928643f9a588cd"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "no_red": "the criterion asks that configurations without a type key load as before; the test passes before the change and guards it afterwards",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestConfig_EntriesWithoutTypeLoadAsBefore",
+              "passed": {
+                "at": "2026-12-11T08:47:49Z",
+                "tree": "f4c18f7640cc2164b6c710fd27928643f9a588cd"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,

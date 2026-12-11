@@ -250,3 +250,216 @@ func TestConfig_OAuthProvidersEmpty(t *testing.T) {
 		}
 	})
 }
+
+// ========================================================================
+// OpenID Connect provider entries
+// ========================================================================
+
+// oidcEntry returns an [[oauth.providers]] entry of type oidc with the given
+// name and the extra lines, and a client id and secret.
+func oidcEntry(name string, lines ...string) string {
+	entry := "[[oauth.providers]]\ntype = \"oidc\"\nname = \"" + name + "\"\nclient_id = \"cid\"\nclient_secret = \"csec\"\n"
+	for _, line := range lines {
+		entry += line + "\n"
+	}
+	return entry
+}
+
+const (
+	oidcIssuerLine    = `issuer = "https://sso.example.com/realms/fleet"`
+	oidcAuthorizeLine = `authorize_url = "https://sso.example.com/auth"`
+	oidcTokenLine     = `token_url = "https://sso.example.com/token"`
+	oidcUserinfoLine  = `userinfo_url = "https://sso.example.com/userinfo"`
+)
+
+// TestConfig_OIDCProviderEntriesLoad verifies that entries of type oidc
+// load with their type, issuer and URLs, and that require_verified_email is
+// true unless the entry says false.
+func TestConfig_OIDCProviderEntriesLoad(t *testing.T) {
+	tests := []struct {
+		name         string
+		toml         string
+		wantName     string
+		wantIssuer   string
+		wantURLs     [3]string // authorize, token, userinfo
+		wantVerified bool
+	}{
+		{
+			name:         "issuer",
+			toml:         oidcEntry("keycloak", oidcIssuerLine),
+			wantName:     "keycloak",
+			wantIssuer:   "https://sso.example.com/realms/fleet",
+			wantVerified: true,
+		},
+		{
+			name:         "three URLs and no issuer",
+			toml:         oidcEntry("corp-sso_2", oidcAuthorizeLine, oidcTokenLine, oidcUserinfoLine),
+			wantName:     "corp-sso_2",
+			wantURLs:     [3]string{"https://sso.example.com/auth", "https://sso.example.com/token", "https://sso.example.com/userinfo"},
+			wantVerified: true,
+		},
+		{
+			name:         "issuer and one URL",
+			toml:         oidcEntry("sso", oidcIssuerLine, oidcAuthorizeLine),
+			wantName:     "sso",
+			wantIssuer:   "https://sso.example.com/realms/fleet",
+			wantURLs:     [3]string{"https://sso.example.com/auth", "", ""},
+			wantVerified: true,
+		},
+		{
+			name:         "http issuer on localhost",
+			toml:         oidcEntry("sso", `issuer = "http://localhost:8080/realms/x"`),
+			wantName:     "sso",
+			wantIssuer:   "http://localhost:8080/realms/x",
+			wantVerified: true,
+		},
+		{
+			name:         "http issuer on 127.0.0.1",
+			toml:         oidcEntry("sso", `issuer = "http://127.0.0.1:9000"`),
+			wantName:     "sso",
+			wantIssuer:   "http://127.0.0.1:9000",
+			wantVerified: true,
+		},
+		{
+			name:         "verified email not required",
+			toml:         oidcEntry("sso", oidcIssuerLine, `require_verified_email = false`),
+			wantName:     "sso",
+			wantIssuer:   "https://sso.example.com/realms/fleet",
+			wantVerified: false,
+		},
+		{
+			name:         "verified email required in words",
+			toml:         oidcEntry("sso", oidcIssuerLine, `require_verified_email = true`),
+			wantName:     "sso",
+			wantIssuer:   "https://sso.example.com/realms/fleet",
+			wantVerified: true,
+		},
+		{
+			name:         "name of 32 characters",
+			toml:         oidcEntry("a2345678901234567890123456789012", oidcIssuerLine),
+			wantName:     "a2345678901234567890123456789012",
+			wantIssuer:   "https://sso.example.com/realms/fleet",
+			wantVerified: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := loadWithTOML(t, tt.toml)
+			if err != nil {
+				t.Fatalf("Load error = %v, want nil", err)
+			}
+			if len(cfg.OAuth.Providers) != 1 {
+				t.Fatalf("len(OAuth.Providers) = %d, want 1", len(cfg.OAuth.Providers))
+			}
+			p := cfg.OAuth.Providers[0]
+			if p.Type != "oidc" || p.Name != tt.wantName || p.Issuer != tt.wantIssuer {
+				t.Errorf("entry = type %q, name %q, issuer %q; want oidc, %q, %q", p.Type, p.Name, p.Issuer, tt.wantName, tt.wantIssuer)
+			}
+			if got := [3]string{p.AuthorizeURL, p.TokenURL, p.UserinfoURL}; got != tt.wantURLs {
+				t.Errorf("URLs = %v, want %v", got, tt.wantURLs)
+			}
+			if got := p.RequireVerifiedEmail == nil || *p.RequireVerifiedEmail; got != tt.wantVerified {
+				t.Errorf("a verified email is required = %v, want %v", got, tt.wantVerified)
+			}
+		})
+	}
+
+	t.Run("github, google and two oidc entries side by side", func(t *testing.T) {
+		toml := "[[oauth.providers]]\nname = \"github\"\nclient_id = \"a\"\nclient_secret = \"b\"\n" +
+			"[[oauth.providers]]\nname = \"google\"\nclient_id = \"a\"\nclient_secret = \"b\"\n" +
+			oidcEntry("keycloak", oidcIssuerLine) +
+			oidcEntry("corp", oidcAuthorizeLine, oidcTokenLine, oidcUserinfoLine)
+		cfg, err := loadWithTOML(t, toml)
+		if err != nil {
+			t.Fatalf("Load error = %v, want nil", err)
+		}
+		if len(cfg.OAuth.Providers) != 4 {
+			t.Errorf("len(OAuth.Providers) = %d, want 4", len(cfg.OAuth.Providers))
+		}
+	})
+}
+
+// TestConfig_EntriesWithoutTypeLoadAsBefore verifies that github and google
+// entries without a type key load as they always did; the scheme rule of
+// oidc entries does not apply to their URLs.
+func TestConfig_EntriesWithoutTypeLoadAsBefore(t *testing.T) {
+	toml := "[[oauth.providers]]\nname = \"github\"\nclient_id = \"a\"\nclient_secret = \"b\"\n" +
+		"[[oauth.providers]]\nname = \"google\"\nclient_id = \"a\"\nclient_secret = \"b\"\n" +
+		"authorize_url = \"http://example.com/auth\"\ntoken_url = \"http://example.com/token\"\nuserinfo_url = \"http://example.com/userinfo\"\n"
+	cfg, err := loadWithTOML(t, toml)
+	if err != nil {
+		t.Fatalf("Load error = %v, want nil", err)
+	}
+	if len(cfg.OAuth.Providers) != 2 {
+		t.Fatalf("len(OAuth.Providers) = %d, want 2", len(cfg.OAuth.Providers))
+	}
+	for _, p := range cfg.OAuth.Providers {
+		if p.Type != "" || p.Issuer != "" || p.RequireVerifiedEmail != nil {
+			t.Errorf("entry %q has type %q, issuer %q, require_verified_email %v; want none", p.Name, p.Type, p.Issuer, p.RequireVerifiedEmail)
+		}
+	}
+	if got := cfg.OAuth.Providers[1].TokenURL; got != "http://example.com/token" {
+		t.Errorf("google token_url = %q, want it as written", got)
+	}
+}
+
+// TestConfig_FaultyProviderEntryIsRefused verifies that a configuration with
+// a faulty provider entry does not load, and that the error names the entry
+// and the key it is about.
+func TestConfig_FaultyProviderEntryIsRefused(t *testing.T) {
+	plain := func(name string, lines ...string) string {
+		entry := "[[oauth.providers]]\nname = \"" + name + "\"\nclient_id = \"cid\"\nclient_secret = \"csec\"\n"
+		for _, line := range lines {
+			entry += line + "\n"
+		}
+		return entry
+	}
+
+	tests := []struct {
+		name string
+		toml string
+		// want are texts the error message must contain.
+		want []string
+	}{
+		{"type is not oidc", plain("sso", `type = "saml"`, oidcIssuerLine), []string{"oauth.providers[0] (sso): ", "type"}},
+		{"type in upper case", plain("sso", `type = "OIDC"`, oidcIssuerLine), []string{"oauth.providers[0] (sso): ", "type"}},
+		{"unknown name without type", plain("keycloak"), []string{"oauth.providers[0]", "unknown provider: keycloak"}},
+		{"name in upper case", oidcEntry("Keycloak", oidcIssuerLine), []string{"oauth.providers[0] (Keycloak): ", "name"}},
+		{"name starts with a digit", oidcEntry("1sso", oidcIssuerLine), []string{"oauth.providers[0] (1sso): ", "name"}},
+		{"name with a space", oidcEntry("a b", oidcIssuerLine), []string{"oauth.providers[0] (a b): ", "name"}},
+		{"name of 33 characters", oidcEntry("a23456789012345678901234567890123", oidcIssuerLine), []string{"oauth.providers[0]", "name"}},
+		{"oidc entry named github", oidcEntry("github", oidcIssuerLine), []string{"oauth.providers[0] (github): ", "name"}},
+		{"oidc entry named google", oidcEntry("google", oidcIssuerLine), []string{"oauth.providers[0] (google): ", "name"}},
+		{"oidc entry named local", oidcEntry("local", oidcIssuerLine), []string{"oauth.providers[0]", "local"}},
+		{"neither issuer nor all three URLs", oidcEntry("sso", oidcAuthorizeLine, oidcTokenLine), []string{"oauth.providers[0] (sso): ", "issuer", "userinfo_url"}},
+		{"no endpoint at all", oidcEntry("sso"), []string{"oauth.providers[0] (sso): ", "issuer"}},
+		{"issuer is no URL", oidcEntry("sso", `issuer = "not a url"`), []string{"oauth.providers[0] (sso): ", "issuer"}},
+		{"issuer over http on another host", oidcEntry("sso", `issuer = "http://sso.example.com"`), []string{"oauth.providers[0] (sso): ", "issuer"}},
+		{"issuer with another scheme", oidcEntry("sso", `issuer = "ftp://localhost/x"`), []string{"oauth.providers[0] (sso): ", "issuer"}},
+		{"token_url over http on another host", oidcEntry("sso", oidcIssuerLine, `token_url = "http://sso.example.com/token"`), []string{"oauth.providers[0] (sso): ", "token_url"}},
+		{"userinfo_url without a host", oidcEntry("sso", oidcIssuerLine, `userinfo_url = "/userinfo"`), []string{"oauth.providers[0] (sso): ", "userinfo_url"}},
+		{"authorize_url over http on an address", oidcEntry("sso", oidcIssuerLine, `authorize_url = "http://10.0.0.1/auth"`), []string{"oauth.providers[0] (sso): ", "authorize_url"}},
+		{"issuer on a github entry", plain("github", oidcIssuerLine), []string{"oauth.providers[0] (github): ", "issuer"}},
+		{"require_verified_email on a google entry", plain("google", `require_verified_email = false`), []string{"oauth.providers[0] (google): ", "require_verified_email"}},
+		{"second entry is the faulty one", plain("github") + oidcEntry("sso"), []string{"oauth.providers[1] (sso): ", "issuer"}},
+		{"two oidc entries with one name", oidcEntry("sso", oidcIssuerLine) + oidcEntry("sso", oidcIssuerLine), []string{"duplicate", "sso"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := loadWithTOML(t, tt.toml)
+			if err == nil {
+				t.Fatalf("Load error = nil, want the configuration refused (config: %+v)", cfg)
+			}
+			if cfg != nil {
+				t.Error("Load returned a configuration together with an error")
+			}
+			for _, want := range tt.want {
+				if !containsStr(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err.Error(), want)
+				}
+			}
+		})
+	}
+}
