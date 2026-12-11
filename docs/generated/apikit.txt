@@ -137,6 +137,63 @@ func ParseUTC(s string) (time.Time, error)
     normalizes the result to UTC. Returns (time.Time{}, error) for invalid or
     non-RFC-3339 input.
 
+func RequireAdmin(c echo.Context) error
+    RequireAdmin decides whether the request has admin-level access, with the
+    rule apikit's own handlers use. It returns nil for the admin token and for
+    the API key of a user with role "admin".
+
+    For every other request it returns an *echo.HTTPError with status 403 and
+    the message "forbidden": the API key of a user with role "user", a request
+    with no AuthInfo, and any personal access token. A personal access token
+    never passes, whatever permissions it carries and whatever the role of its
+    user.
+
+    A handler returns the error unchanged, and the server answers 403 with the
+    error envelope.
+
+func RequireOwnerOrAdmin(c echo.Context, resourceOwnerID string) error
+    RequireOwnerOrAdmin decides whether the request may touch a resource that
+    belongs to the user resourceOwnerID, with the rule apikit's own handlers
+    use. It returns nil when the authenticated user's id equals resourceOwnerID,
+    for an API key and for a personal access token alike, and otherwise decides
+    as RequireAdmin does.
+
+    An empty resourceOwnerID matches nobody, so only an admin-level request
+    passes. A request with no AuthInfo is refused. The refusal is an
+    *echo.HTTPError with status 403 and the message "forbidden"; a handler
+    returns it unchanged, and the server answers 403 with the error envelope.
+
+func RequirePermission(c echo.Context, resourceType, action string) error
+    RequirePermission decides whether the request may use the permission
+    resourceType:action, with the rule apikit's own handlers use. It returns nil
+    when the request may proceed:
+
+      - for the admin token and for any API key, which carry every permission of
+        their access level; no permission list is looked at
+      - for a personal access token whose permissions hold exactly the string
+        resourceType:action
+
+    For a personal access token without that permission it returns an
+    *echo.HTTPError with status 403 and the message "insufficient permissions".
+    A permission that was never registered is checked like any other: no token
+    can carry it, so only the admin token and API keys pass. For a request with
+    no AuthInfo, such as one on a route outside the authenticated API group,
+    it returns an *echo.HTTPError with status 403 and the message "forbidden".
+
+    A handler returns the error unchanged, and the server answers 403 with the
+    error envelope:
+
+        api := server.APIGroup()
+        api.GET("/widgets", func(c echo.Context) error {
+            if err := apikit.RequirePermission(c, "widgets", "read"); err != nil {
+                return err
+            }
+            return c.JSON(http.StatusOK, widgets)
+        })
+
+    Register the permission by passing it to Server.MountHandlers, so that
+    tokens can carry it.
+
 func RootCommand() *cobra.Command
     RootCommand returns the base CLI command tree (version, help, persistent
     flags for --endpoint-url, --api-key, --user-id). Add subcommands with
