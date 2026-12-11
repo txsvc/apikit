@@ -3,19 +3,207 @@
   "spec_id": "20",
   "spec_name": "exported_permission_checks",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-11T06:54:15Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./:TestRequirePermission_AdminTokenAndAPIKeyPass",
+              "failed": {
+                "at": "2026-12-11T06:50:13Z",
+                "tree": "1eed16f983dc7def787c4a1daa3978717e986e7e"
+              },
+              "passed": {
+                "at": "2026-12-11T06:51:35Z",
+                "tree": "fae75365449429836f3a0ba22f3cf1bca28b997b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "tests": [
+            {
+              "test": "./:TestRequirePermission_TokenWithThePermissionPasses",
+              "failed": {
+                "at": "2026-12-11T06:50:13Z",
+                "tree": "1eed16f983dc7def787c4a1daa3978717e986e7e"
+              },
+              "passed": {
+                "at": "2026-12-11T06:51:35Z",
+                "tree": "fae75365449429836f3a0ba22f3cf1bca28b997b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./:TestRequirePermission_TokenWithoutThePermissionIsRefused",
+              "failed": {
+                "at": "2026-12-11T06:50:13Z",
+                "tree": "1eed16f983dc7def787c4a1daa3978717e986e7e"
+              },
+              "passed": {
+                "at": "2026-12-11T06:51:35Z",
+                "tree": "fae75365449429836f3a0ba22f3cf1bca28b997b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "tests": [
+            {
+              "test": "./:TestRequirePermission_NoAuthInfoIsRefused",
+              "failed": {
+                "at": "2026-12-11T06:50:13Z",
+                "tree": "1eed16f983dc7def787c4a1daa3978717e986e7e"
+              },
+              "passed": {
+                "at": "2026-12-11T06:51:35Z",
+                "tree": "fae75365449429836f3a0ba22f3cf1bca28b997b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./:TestRequireAdmin_AdminLevelPasses",
+              "failed": {
+                "at": "2026-12-11T06:50:13Z",
+                "tree": "1eed16f983dc7def787c4a1daa3978717e986e7e"
+              },
+              "passed": {
+                "at": "2026-12-11T06:51:35Z",
+                "tree": "fae75365449429836f3a0ba22f3cf1bca28b997b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./:TestRequireAdmin_EveryoneElseIsRefused",
+              "failed": {
+                "at": "2026-12-11T06:50:13Z",
+                "tree": "1eed16f983dc7def787c4a1daa3978717e986e7e"
+              },
+              "passed": {
+                "at": "2026-12-11T06:51:35Z",
+                "tree": "fae75365449429836f3a0ba22f3cf1bca28b997b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./:TestRequireOwnerOrAdmin_OwnerAndAdminPass",
+              "failed": {
+                "at": "2026-12-11T06:50:13Z",
+                "tree": "1eed16f983dc7def787c4a1daa3978717e986e7e"
+              },
+              "passed": {
+                "at": "2026-12-11T06:51:35Z",
+                "tree": "fae75365449429836f3a0ba22f3cf1bca28b997b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "tests": [
+            {
+              "test": "./:TestRequireOwnerOrAdmin_EveryoneElseIsRefused",
+              "failed": {
+                "at": "2026-12-11T06:50:13Z",
+                "tree": "1eed16f983dc7def787c4a1daa3978717e986e7e"
+              },
+              "passed": {
+                "at": "2026-12-11T06:51:35Z",
+                "tree": "fae75365449429836f3a0ba22f3cf1bca28b997b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "tests": [
+            {
+              "test": "./:TestPermissionChecks_AgreeWithInternalAuth",
+              "failed": {
+                "at": "2026-12-11T06:50:13Z",
+                "tree": "1eed16f983dc7def787c4a1daa3978717e986e7e"
+              },
+              "passed": {
+                "at": "2026-12-11T06:51:35Z",
+                "tree": "fae75365449429836f3a0ba22f3cf1bca28b997b"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "no_red": "the answer is made by the exports of task 1 and by the server's error handler, which already wrote any *echo.HTTPError as the envelope; task 2 adds only this test, the example server's route and documentation, so the test passes at its first run",
+          "tests": [
+            {
+              "test": "./:TestServer_ProjectRouteGuardedWithPermissionCheck",
+              "passed": {
+                "at": "2026-12-11T06:53:17Z",
+                "tree": "22c012540d23a792fb1e03fa55901e6e2b3c5f04"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "no_red": "the same test; letting a passing credential through needs nothing beyond the exports of task 1 and the unchanged authentication middleware",
+          "tests": [
+            {
+              "test": "./:TestServer_ProjectRouteGuardedWithPermissionCheck",
+              "passed": {
+                "at": "2026-12-11T06:53:17Z",
+                "tree": "22c012540d23a792fb1e03fa55901e6e2b3c5f04"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "tests": [
+            {
+              "test": "./:TestServer_ProjectRouteGuardedWithPermissionCheck",
+              "passed": {
+                "at": "2026-12-11T06:54:14Z",
+                "tree": "2a543fc669c7c78ccfe1f00a6758f5edec663298"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

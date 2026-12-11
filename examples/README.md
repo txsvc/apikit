@@ -4,7 +4,7 @@ Starter templates for building projects with apikit. Copy either directory into 
 
 ## server/
 
-A custom API server with all built-in apikit handlers (OAuth, users, orgs, keys, PATs) plus a custom route.
+A custom API server with all built-in apikit handlers (OAuth, users, orgs, keys, PATs) plus two custom routes: an open one (`GET /hello`) and one guarded with a permission (`GET /widgets`).
 
 ```bash
 cd server
@@ -24,6 +24,7 @@ The server starts on `http://localhost:8080`. Edit `config.toml` to configure th
 - `LoadConfig` / `OpenDatabase` / `Bootstrap` / `NewServer` lifecycle
 - `MountHandlers` to register all built-in routes
 - Adding custom routes on `server.APIGroup()` alongside the defaults
+- Registering permissions of your own (`widgets:read`, `widgets:create`) and guarding a route with one: `GET /widgets` calls `apikit.RequirePermission(c, "widgets", "read")`, so a personal access token needs `widgets:read`, while the admin token and API keys pass
 - Health checker wiring with `database.Ping`
 
 ## cli/

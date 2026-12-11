@@ -58,6 +58,21 @@ func main() {
 		return c.JSON(http.StatusOK, map[string]string{"message": "hello from your custom server"})
 	})
 
+	// Guard a route with a permission of your own. The check is the one
+	// apikit's own handlers use: the admin token and every API key pass, a
+	// personal access token passes only when it carries widgets:read, and
+	// everyone else gets 403 with the error envelope. Return the error
+	// unchanged; the server writes the answer.
+	api.GET("/widgets", func(c echo.Context) error {
+		if err := apikit.RequirePermission(c, "widgets", "read"); err != nil {
+			return err
+		}
+		return c.JSON(http.StatusOK, []map[string]string{
+			{"id": "1", "name": "gear"},
+			{"id": "2", "name": "sprocket"},
+		})
+	})
+
 	if err := server.Start(); err != nil {
 		log.Fatal(err)
 	}

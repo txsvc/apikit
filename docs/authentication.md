@@ -202,6 +202,8 @@ Server starts
 
 After successful authentication, the auth middleware injects an `AuthInfo` struct into the request context. Handlers use three authorization helpers to enforce access control.
 
+The three helpers are exported from the root package, as `apikit.RequireAdmin`, `apikit.RequireOwnerOrAdmin` and `apikit.RequirePermission`, so a consuming project's handlers decide with the rules apikit's own handlers use; see [Guarding your own routes](#guarding-your-own-routes).
+
 ### RequireAdmin
 
 Returns 403 "forbidden" unless the credential has admin-level access.
@@ -254,6 +256,53 @@ The auth middleware only validates the credential; every permission above is enf
 | `RequirePermission` | Pass (bypass) | Pass (bypass) | Pass (bypass) | Checked against permissions list |
 | Admin endpoints | Yes | Yes | No | No |
 
+### Guarding your own routes
+
+A consuming project calls the same three checks from the root package:
+
+```go
+func RequirePermission(c echo.Context, resourceType, action string) error
+func RequireAdmin(c echo.Context) error
+func RequireOwnerOrAdmin(c echo.Context, resourceOwnerID string) error
+```
+
+Each returns nil when the request may proceed. Otherwise it returns an `*echo.HTTPError` with status 403. A handler returns that error unchanged, and the server answers with the error envelope; the rest of the handler does not run.
+
+The example server (`examples/server/main.go`) registers the permission `widgets:read` and guards a route with it:
+
+```go
+if err := server.MountHandlers(database,
+    apikit.Permission{Resource: "widgets", Action: "read"},
+    apikit.Permission{Resource: "widgets", Action: "create"},
+); err != nil {
+    log.Fatal(err)
+}
+
+api := server.APIGroup()
+api.GET("/widgets", func(c echo.Context) error {
+    if err := apikit.RequirePermission(c, "widgets", "read"); err != nil {
+        return err
+    }
+    return c.JSON(http.StatusOK, []map[string]string{
+        {"id": "1", "name": "gear"},
+        {"id": "2", "name": "sprocket"},
+    })
+})
+```
+
+`GET /widgets` then answers:
+
+| Credential | Answer |
+|---|---|
+| Admin token | 200 |
+| API key (any role) | 200 |
+| PAT that carries `widgets:read` | 200 |
+| PAT without `widgets:read` | 403 `{"error": {"code": 403, "message": "insufficient permissions"}}` |
+
+Every other refusal of the three checks carries the message `forbidden`: `RequireAdmin` and `RequireOwnerOrAdmin` for a credential that does not pass, and all three for a request with no `AuthInfo`. A route registered outside `server.APIGroup()` has no `AuthInfo`, so a check on it refuses every request.
+
+A permission that was never registered is checked like any other. No token can carry it, so only the admin token and API keys pass.
+
 ---
 
 ## Permission Registry
@@ -275,17 +324,18 @@ The registry is pre-populated with six built-in permissions:
 
 ### Custom registration
 
-Consuming projects can register additional permissions using `Register(resourceType, action)`. Both identifiers must match `^[a-z0-9_]+$` (non-empty, lowercase letters, digits, and underscores only). Duplicate registrations return an error.
+A consuming project registers its own permissions by passing `apikit.Permission` values to `Server.MountHandlers`. Both identifiers must match `^[a-z0-9_]+$` (non-empty, lowercase letters, digits, and underscores only). An invalid identifier and a permission that is already registered make `MountHandlers` return an error.
 
 ```go
-registry := auth.NewPermissionRegistry()
-err := registry.Register("reports", "read")    // adds "reports:read"
-err := registry.Register("reports", "generate") // adds "reports:generate"
+err := server.MountHandlers(database,
+    apikit.Permission{Resource: "reports", Action: "read"},     // adds "reports:read"
+    apikit.Permission{Resource: "reports", Action: "generate"}, // adds "reports:generate"
+)
 ```
 
-`List()` returns all registered permissions as a sorted `[]string` in ascending lexicographic order.
+Tokens can then carry these permissions, and the project's handlers check them with `apikit.RequirePermission`; see [Guarding your own routes](#guarding-your-own-routes).
 
-`IsValid(resourceType, action)` checks whether a permission pair is registered. This is called during PAT creation to reject unknown permissions.
+Inside apikit the registry lives in `internal/auth`, which a consuming project cannot import. Its `IsValid(resourceType, action)` is called during PAT creation to reject unknown permissions, and `List()` returns all registered permissions as a sorted `[]string`.
 
 ---
 

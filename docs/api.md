@@ -71,6 +71,22 @@ parts contain only lowercase letters, digits, and underscores.
 
 ---
 
+### Permission checks for a consuming project's routes
+
+A project built on apikit guards its own routes with the checks apikit's
+handlers use, exported from the root Go package:
+
+| Function | Passes |
+|---|---|
+| `apikit.RequirePermission(c, resourceType, action)` | The admin token, any API key, and a PAT that carries exactly `resourceType:action` |
+| `apikit.RequireAdmin(c)` | The admin token and the API key of a user with `role=admin`. Never a PAT |
+| `apikit.RequireOwnerOrAdmin(c, resourceOwnerID)` | The user whose id is `resourceOwnerID`, and whatever passes `RequireAdmin`. An empty `resourceOwnerID` matches nobody |
+
+A handler returns the check's error unchanged and the caller gets 403 with the
+error envelope: message `insufficient permissions` from `RequirePermission`
+for a PAT without the permission, `forbidden` in every other case. See
+[authentication.md](authentication.md#guarding-your-own-routes).
+
 ## Common Headers
 
 ### Request headers
