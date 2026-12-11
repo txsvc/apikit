@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -895,10 +896,23 @@ func runAKC(t *testing.T, endpointURL, apiKey string, args ...string) (string, e
 	return stdout.String(), err
 }
 
-// TestServer_AdminCreatesLocalUserWithAKC runs the whole way from the command
-// line to the database on a server with no identity provider: an admin
-// creates a local user with akc, reads it back, and cannot promote it.
-func TestServer_AdminCreatesLocalUserWithAKC(t *testing.T) {
+// akcTestServer is a server with no identity provider, as a consuming project
+// runs it, for the akc command tree to work against.
+type akcTestServer struct {
+	url        string
+	adminToken string
+	database   *apikit.DB
+	// whoami is what the authentication middleware made of the credential
+	// of the last GET /whoami, a handler of the consuming project's own.
+	whoami *apikit.AuthInfo
+}
+
+// startAKCTestServer opens a database with an admin token, mounts the
+// handlers on a server with no OAuth provider configured, serves it, and
+// keeps the CLI's configuration away from the user's own.
+func startAKCTestServer(t *testing.T) *akcTestServer {
+	t.Helper()
+
 	database, err := apikit.OpenDatabase(filepath.Join(t.TempDir(), "local.db"))
 	if err != nil {
 		t.Fatalf("OpenDatabase: %v", err)
@@ -918,16 +932,31 @@ func TestServer_AdminCreatesLocalUserWithAKC(t *testing.T) {
 	if err := srv.MountHandlers(database); err != nil {
 		t.Fatalf("MountHandlers: %v", err)
 	}
+	s := &akcTestServer{adminToken: adminToken, database: database}
+	srv.APIGroup().GET("/whoami", func(c echo.Context) error {
+		s.whoami = apikit.GetAuthInfo(c)
+		return c.NoContent(http.StatusNoContent)
+	})
 	ts := httptest.NewServer(srv.Echo())
-	defer ts.Close()
+	t.Cleanup(ts.Close)
+	s.url = ts.URL
 
-	// The CLI keeps its configuration away from the user's own.
 	configHome := t.TempDir()
 	t.Setenv("HOME", configHome)
 	t.Setenv("XDG_CONFIG_HOME", configHome)
 
+	return s
+}
+
+// TestServer_AdminCreatesLocalUserWithAKC runs the whole way from the command
+// line to the database on a server with no identity provider: an admin
+// creates a local user with akc, reads it back, and cannot promote it.
+func TestServer_AdminCreatesLocalUserWithAKC(t *testing.T) {
+	s := startAKCTestServer(t)
+	database, adminToken := s.database, s.adminToken
+
 	// Create.
-	out, err := runAKC(t, ts.URL, adminToken,
+	out, err := runAKC(t, s.url, adminToken,
 		"admin", "users", "create", "--username", "agent-1", "--email", "agent-1@example.com")
 	if err != nil {
 		t.Fatalf("users create: %v\nstdout: %s", err, out)
@@ -955,7 +984,7 @@ func TestServer_AdminCreatesLocalUserWithAKC(t *testing.T) {
 	}
 
 	// Show.
-	out, err = runAKC(t, ts.URL, adminToken, "admin", "users", "show", "agent-1")
+	out, err = runAKC(t, s.url, adminToken, "admin", "users", "show", "agent-1")
 	if err != nil {
 		t.Fatalf("users show: %v\nstdout: %s", err, out)
 	}
@@ -968,7 +997,7 @@ func TestServer_AdminCreatesLocalUserWithAKC(t *testing.T) {
 	}
 
 	// Promote is refused.
-	out, err = runAKC(t, ts.URL, adminToken, "admin", "users", "promote", "agent-1")
+	out, err = runAKC(t, s.url, adminToken, "admin", "users", "promote", "agent-1")
 	if code := apikit.CLIExitCode(err); code != 1 {
 		t.Errorf("users promote: exit code = %d, want 1 (err: %v)", code, err)
 	}
@@ -982,6 +1011,100 @@ func TestServer_AdminCreatesLocalUserWithAKC(t *testing.T) {
 	}
 	if rowRole != "user" {
 		t.Errorf("role after the refused promote = %q, want %q", rowRole, "user")
+	}
+}
+
+// TestServer_AdminIssuesTokenForLocalUserWithAKC runs the life of a service
+// account from the command line: an admin creates a local user and a token
+// for it with akc, the service account acts with the token through the Go
+// SDK, and the admin revokes the token.
+func TestServer_AdminIssuesTokenForLocalUserWithAKC(t *testing.T) {
+	s := startAKCTestServer(t)
+	ctx := context.Background()
+
+	out, err := runAKC(t, s.url, s.adminToken,
+		"admin", "users", "create", "--username", "agent-1", "--email", "agent-1@example.com")
+	if err != nil {
+		t.Fatalf("users create: %v\nstdout: %s", err, out)
+	}
+	var agent apikit.User
+	if err := json.Unmarshal([]byte(out), &agent); err != nil {
+		t.Fatalf("users create printed no user: %v\nstdout: %s", err, out)
+	}
+
+	// The admin issues the token.
+	out, err = runAKC(t, s.url, s.adminToken,
+		"admin", "tokens", "create", "agent-1", "--name", "ci", "--permissions", "users:read")
+	if code := apikit.CLIExitCode(err); code != 0 {
+		t.Fatalf("tokens create: exit code = %d, want 0 (err: %v)\nstdout: %s", code, err, out)
+	}
+	var token apikit.PATFull
+	if err := json.Unmarshal([]byte(out), &token); err != nil {
+		t.Fatalf("tokens create printed no token: %v\nstdout: %s", err, out)
+	}
+	if !strings.HasPrefix(token.Token, "ak_pat_"+token.TokenID+"_") || token.TokenID == "" {
+		t.Fatalf("tokens create printed the token %q with id %q, want the prefix ak_pat_<token_id>_",
+			token.Token, token.TokenID)
+	}
+
+	rows, err := s.database.SqlDB.Query(`SELECT token_id, user_id FROM pats`)
+	if err != nil {
+		t.Fatalf("read pats: %v", err)
+	}
+	defer rows.Close()
+	var owners []string
+	for rows.Next() {
+		var tokenID, userID string
+		if err := rows.Scan(&tokenID, &userID); err != nil {
+			t.Fatalf("scan pats: %v", err)
+		}
+		owners = append(owners, tokenID+" of "+userID)
+	}
+	if want := token.TokenID + " of " + agent.ID; len(owners) != 1 || owners[0] != want {
+		t.Errorf("pats rows = %v, want the one row %q", owners, want)
+	}
+
+	// The service account acts with the token.
+	account := apikit.NewClient(s.url, apikit.WithAPIKey(token.Token))
+	profile, err := account.GetUser(ctx)
+	if err != nil {
+		t.Fatalf("GetUser with the token: %v", err)
+	}
+	if profile.Data.ID != agent.ID || profile.Data.Username != "agent-1" {
+		t.Errorf("GetUser answered %+v, want agent-1 (%s)", profile.Data, agent.ID)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url+"/api/v1/whoami", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /whoami: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent || s.whoami == nil {
+		t.Fatalf("GET /whoami: status %d, AuthInfo %v", resp.StatusCode, s.whoami)
+	}
+	if got := *s.whoami; got.CredentialType != "pat" || got.UserID != agent.ID || got.TokenID != token.TokenID ||
+		len(got.Permissions) != 1 || got.Permissions[0] != "users:read" {
+		t.Errorf("a handler saw %+v; want credential type pat, user %s, token %s and [users:read]",
+			got, agent.ID, token.TokenID)
+	}
+
+	// The admin revokes the token.
+	out, err = runAKC(t, s.url, s.adminToken, "admin", "tokens", "revoke", "agent-1", token.TokenID)
+	if code := apikit.CLIExitCode(err); code != 0 {
+		t.Fatalf("tokens revoke: exit code = %d, want 0 (err: %v)\nstdout: %s", code, err, out)
+	}
+	_, err = account.GetUser(ctx)
+	var apiErr *apikit.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("GetUser after the revoke: error = %v, want an *apikit.APIError", err)
+	}
+	if apiErr.Code != http.StatusUnauthorized || apiErr.Message != "credential revoked" {
+		t.Errorf("GetUser after the revoke: %d %q, want 401 %q", apiErr.Code, apiErr.Message, "credential revoked")
 	}
 }
 

@@ -3,7 +3,7 @@
   "spec_id": "19",
   "spec_name": "local_user_tokens",
   "schema_version": 3,
-  "updated_at": "2026-12-11T06:08:38Z",
+  "updated_at": "2026-12-11T06:10:23Z",
   "tasks": [
     {
       "id": 1,
@@ -346,7 +346,21 @@
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "tests": [
+            {
+              "test": "./:TestServer_AdminIssuesTokenForLocalUserWithAKC",
+              "passed": {
+                "at": "2026-12-11T06:10:23Z",
+                "tree": "d46545f8eda2506f6b5c632ba4314d95e4b6c6ff"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
