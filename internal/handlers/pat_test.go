@@ -6473,3 +6473,397 @@ func TestIntegration_AutoRevocationTransaction(t *testing.T) {
 		}
 	})
 }
+
+// ========================================================================
+// Tokens an admin creates for a local user: POST /users/:id/tokens
+// ========================================================================
+
+// adminTokenAuthMiddleware injects the AuthInfo the admin token gives:
+// admin-level, with no user behind it.
+func adminTokenAuthMiddleware() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			auth.SetAuthInfo(c, &auth.AuthInfo{CredentialType: "admin_token"})
+			return next(c)
+		}
+	}
+}
+
+// openUserTokenDB opens an empty in-memory database for the tests of
+// POST /users/:id/tokens.
+func openUserTokenDB(t *testing.T) *db.DB {
+	t.Helper()
+
+	database, err := db.OpenMemory()
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+	return database
+}
+
+// newUserTokenServer returns an Echo instance with the user handlers and the
+// token handlers on one group over database, every request authenticated by
+// mw. The permission registry also holds the custom permission widgets:read,
+// as a consuming project would register it.
+func newUserTokenServer(t *testing.T, database *db.DB, mw echo.MiddlewareFunc) *echo.Echo {
+	t.Helper()
+
+	registry := auth.NewPermissionRegistry()
+	if err := registry.Register("widgets", "read"); err != nil {
+		t.Fatalf("failed to register widgets:read: %v", err)
+	}
+
+	e := echo.New()
+	g := e.Group("")
+	g.Use(mw)
+	handlers.RegisterUserHandlers(g, database.SqlDB)
+	handlers.NewPATHandler(database, registry).RegisterRoutes(g)
+	return e
+}
+
+// insertLocalTestUser inserts a local user, whose provider_id is its own id,
+// and returns the id.
+func insertLocalTestUser(t *testing.T, database *db.DB, username, status string) string {
+	t.Helper()
+
+	id := testUUID("local-" + username)
+	insertTestUserWithStatus(t, database.SqlDB, id, username, username+"@example.com", "local", id, status)
+	return id
+}
+
+// countPATRows returns the number of rows in the pats table.
+func countPATRows(t *testing.T, database *db.DB) int {
+	t.Helper()
+
+	var n int
+	if err := database.SqlDB.QueryRow("SELECT COUNT(*) FROM pats").Scan(&n); err != nil {
+		t.Fatalf("failed to count pats: %v", err)
+	}
+	return n
+}
+
+const validUserTokenBody = `{"name": "agent", "permissions": ["users:read", "widgets:read"]}`
+
+// TestCreateUserToken_LocalUser verifies that an admin-level caller creates a
+// token for an active local user named by id, username or email: the answer
+// is 201 with the plaintext token, the row belongs to the local user and
+// holds only the hash of the secret, and the expiry follows expires.
+func TestCreateUserToken_LocalUser(t *testing.T) {
+	database := openUserTokenDB(t)
+	e := newUserTokenServer(t, database, adminTokenAuthMiddleware())
+	localID := insertLocalTestUser(t, database, "agent-1", "active")
+
+	selectors := map[string]string{
+		"id":       localID,
+		"username": "agent-1",
+		"email":    "agent-1@example.com",
+	}
+	expiries := []struct {
+		name string
+		json string
+		days int
+	}{
+		{name: "absent", json: "", days: 90},
+		{name: "0", json: `, "expires": 0`, days: 0},
+		{name: "30", json: `, "expires": 30`, days: 30},
+		{name: "60", json: `, "expires": 60`, days: 60},
+		{name: "90", json: `, "expires": 90`, days: 90},
+	}
+
+	for selName, sel := range selectors {
+		for _, exp := range expiries {
+			t.Run(selName+"/expires "+exp.name, func(t *testing.T) {
+				before := countPATRows(t, database)
+
+				body := `{"name": "agent", "permissions": ["users:read", "widgets:read"]` + exp.json + `}`
+				rec := sendJSON(t, e, http.MethodPost, "/users/"+sel+"/tokens", body)
+				if rec.Code != http.StatusCreated {
+					t.Fatalf("expected HTTP 201, got %d; body: %s", rec.Code, rec.Body.String())
+				}
+
+				var resp createPATResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+					t.Fatalf("failed to parse response: %v; body: %s", err, rec.Body.String())
+				}
+				if resp.Name != "agent" {
+					t.Errorf("name = %q, want %q", resp.Name, "agent")
+				}
+				if len(resp.TokenID) != 8 {
+					t.Errorf("token_id = %q, want 8 characters", resp.TokenID)
+				}
+				if !strings.HasPrefix(resp.Token, "ak_pat_"+resp.TokenID+"_") {
+					t.Errorf("token = %q, want the prefix %q", resp.Token, "ak_pat_"+resp.TokenID+"_")
+				}
+				wantPerms := []string{"users:read", "widgets:read"}
+				if len(resp.Permissions) != 2 || resp.Permissions[0] != wantPerms[0] || resp.Permissions[1] != wantPerms[1] {
+					t.Errorf("permissions = %v, want %v", resp.Permissions, wantPerms)
+				}
+
+				createdAt, err := time.Parse(time.RFC3339, resp.CreatedAt)
+				if err != nil {
+					t.Fatalf("created_at %q is not RFC 3339: %v", resp.CreatedAt, err)
+				}
+				if exp.days == 0 {
+					if resp.ExpiresAt != nil {
+						t.Errorf("expires_at = %q, want null for expires 0", *resp.ExpiresAt)
+					}
+				} else {
+					if resp.ExpiresAt == nil {
+						t.Fatalf("expires_at is null, want created_at plus %d days", exp.days)
+					}
+					expiresAt, err := time.Parse(time.RFC3339, *resp.ExpiresAt)
+					if err != nil {
+						t.Fatalf("expires_at %q is not RFC 3339: %v", *resp.ExpiresAt, err)
+					}
+					if want := createdAt.Add(time.Duration(exp.days) * 24 * time.Hour); !expiresAt.Equal(want) {
+						t.Errorf("expires_at = %s, want %s", expiresAt, want)
+					}
+				}
+
+				var rowUserID, rowHash string
+				if err := database.SqlDB.QueryRow(
+					`SELECT user_id, secret_hash FROM pats WHERE token_id = ?`, resp.TokenID,
+				).Scan(&rowUserID, &rowHash); err != nil {
+					t.Fatalf("the token is not in the database: %v", err)
+				}
+				if rowUserID != localID {
+					t.Errorf("row user_id = %q, want the local user %q", rowUserID, localID)
+				}
+				if want := sha256Hex(extractSecretFromToken(resp.Token)); rowHash != want {
+					t.Errorf("row secret_hash = %q, want the SHA-256 of the secret %q", rowHash, want)
+				}
+				if after := countPATRows(t, database); after != before+1 {
+					t.Errorf("pats rows = %d, want %d", after, before+1)
+				}
+			})
+		}
+	}
+}
+
+// TestCreateUserToken_RequiresAdmin verifies that POST /users/:id/tokens is
+// refused with 403 "forbidden" for a caller that is not admin-level: the API
+// key of a user with role user, and a personal access token, even one that
+// carries tokens:manage and belongs to a user with role admin.
+func TestCreateUserToken_RequiresAdmin(t *testing.T) {
+	callers := map[string]echo.MiddlewareFunc{
+		"api key of a user": nonAdminAuthMiddleware(testUUID("plain-user")),
+		"token of an admin": func(next echo.HandlerFunc) echo.HandlerFunc {
+			return func(c echo.Context) error {
+				auth.SetAuthInfo(c, &auth.AuthInfo{
+					CredentialType: "pat",
+					UserID:         testUUID("admin-user"),
+					Role:           "admin",
+					Permissions:    []string{"tokens:manage", "tokens:read"},
+				})
+				return next(c)
+			}
+		},
+	}
+
+	for name, mw := range callers {
+		t.Run(name, func(t *testing.T) {
+			database := openUserTokenDB(t)
+			e := newUserTokenServer(t, database, mw)
+			localID := insertLocalTestUser(t, database, "agent-1", "active")
+
+			rec := sendJSON(t, e, http.MethodPost, "/users/"+localID+"/tokens", validUserTokenBody)
+
+			assertErrorResponse(t, rec, http.StatusForbidden, "forbidden")
+			if n := countPATRows(t, database); n != 0 {
+				t.Errorf("pats rows = %d, want 0", n)
+			}
+		})
+	}
+}
+
+// TestCreateUserToken_UnknownUser verifies that a selector that matches no
+// user by id, username or email is answered with 404 "user not found".
+func TestCreateUserToken_UnknownUser(t *testing.T) {
+	database := openUserTokenDB(t)
+	e := newUserTokenServer(t, database, adminTokenAuthMiddleware())
+	insertLocalTestUser(t, database, "agent-1", "active")
+
+	for _, sel := range []string{testUUID("nobody"), "nobody", "nobody@example.com"} {
+		t.Run(sel, func(t *testing.T) {
+			rec := sendJSON(t, e, http.MethodPost, "/users/"+sel+"/tokens", validUserTokenBody)
+
+			assertErrorResponse(t, rec, http.StatusNotFound, "user not found")
+			if n := countPATRows(t, database); n != 0 {
+				t.Errorf("pats rows = %d, want 0", n)
+			}
+		})
+	}
+}
+
+// TestCreateUserToken_NotLocalUser verifies that a user with an OAuth
+// identity gets no token from an admin, whatever its status and whatever the
+// body holds: the user is checked before the body is read.
+func TestCreateUserToken_NotLocalUser(t *testing.T) {
+	database := openUserTokenDB(t)
+	e := newUserTokenServer(t, database, adminTokenAuthMiddleware())
+
+	users := map[string]string{
+		"active":  testUUID("github-active"),
+		"blocked": testUUID("github-blocked"),
+	}
+	for status, id := range users {
+		insertTestUserWithStatus(t, database.SqlDB, id, "gh-"+status, "gh-"+status+"@example.com", "github", "gh-"+status, status)
+	}
+	bodies := map[string]string{
+		"valid body": validUserTokenBody,
+		"empty body": `{}`,
+		"not JSON":   `{not json`,
+	}
+
+	for status, id := range users {
+		for bodyName, body := range bodies {
+			t.Run(status+"/"+bodyName, func(t *testing.T) {
+				rec := sendJSON(t, e, http.MethodPost, "/users/"+id+"/tokens", body)
+
+				assertErrorResponse(t, rec, http.StatusConflict, "tokens can be created only for local users")
+				if n := countPATRows(t, database); n != 0 {
+					t.Errorf("pats rows = %d, want 0", n)
+				}
+			})
+		}
+	}
+}
+
+// TestCreateUserToken_BlockedLocalUser verifies that a blocked local user
+// gets no token, and that this is decided before the body is read.
+func TestCreateUserToken_BlockedLocalUser(t *testing.T) {
+	database := openUserTokenDB(t)
+	e := newUserTokenServer(t, database, adminTokenAuthMiddleware())
+	localID := insertLocalTestUser(t, database, "agent-1", "blocked")
+
+	for name, body := range map[string]string{"valid body": validUserTokenBody, "empty body": `{}`} {
+		t.Run(name, func(t *testing.T) {
+			rec := sendJSON(t, e, http.MethodPost, "/users/"+localID+"/tokens", body)
+
+			assertErrorResponse(t, rec, http.StatusConflict, "user is blocked")
+			if n := countPATRows(t, database); n != 0 {
+				t.Errorf("pats rows = %d, want 0", n)
+			}
+		})
+	}
+}
+
+// TestCreateUserToken_InvalidBody verifies that POST /users/:id/tokens
+// refuses a body with the status and message POST /user/tokens gives for the
+// same body, and creates no token. A name of 255 characters is accepted.
+func TestCreateUserToken_InvalidBody(t *testing.T) {
+	database := openUserTokenDB(t)
+	admin := newUserTokenServer(t, database, adminTokenAuthMiddleware())
+	localID := insertLocalTestUser(t, database, "agent-1", "active")
+
+	// The caller of POST /user/tokens: a user with an API key.
+	ownerID := testUUID("token-owner")
+	insertTestUser(t, database.SqlDB, ownerID, "owner", "owner@example.com", "github", "gh-owner")
+	owner := newUserTokenServer(t, database, nonAdminAuthMiddleware(ownerID))
+
+	tests := []struct {
+		name    string
+		body    string
+		message string
+	}{
+		{"not JSON", `{invalid json`, "invalid request body"},
+		{"name absent", `{"permissions": ["tokens:read"], "expires": 30}`, "name is required"},
+		{"name empty", `{"name": "", "permissions": ["tokens:read"], "expires": 30}`, "name is required"},
+		{"name of 256 characters", fmt.Sprintf(`{"name": %q, "permissions": ["tokens:read"]}`, strings.Repeat("a", 256)), "name must be 255 characters or fewer"},
+		{"permissions absent", `{"name": "test"}`, "permissions are required"},
+		{"permissions empty", `{"name": "test", "permissions": []}`, "permissions are required"},
+		{"permission without a colon", `{"name": "test", "permissions": ["tokensread"]}`, "invalid permission format: tokensread"},
+		{"permission with two colons", `{"name": "test", "permissions": ["tokens:read:all"]}`, "invalid permission format: tokens:read:all"},
+		{"permission not registered", `{"name": "test", "permissions": ["gadgets:read"]}`, "unknown permission: gadgets:read"},
+		{"name before permissions", `{"name": "", "permissions": []}`, "name is required"},
+		{"permissions before expires", `{"name": "test", "permissions": ["gadgets:read"], "expires": 45}`, "unknown permission: gadgets:read"},
+		{"expires 45", `{"name": "test", "permissions": ["tokens:read"], "expires": 45}`, "expires must be 0, 30, 60, or 90"},
+		{"expires -1", `{"name": "test", "permissions": ["tokens:read"], "expires": -1}`, "expires must be 0, 30, 60, or 90"},
+		{"expires 365", `{"name": "test", "permissions": ["tokens:read"], "expires": 365}`, "expires must be 0, 30, 60, or 90"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := sendJSON(t, admin, http.MethodPost, "/users/"+localID+"/tokens", tt.body)
+			b := sendJSON(t, owner, http.MethodPost, "/user/tokens", tt.body)
+
+			assertErrorResponse(t, a, http.StatusBadRequest, tt.message)
+			assertErrorResponse(t, b, http.StatusBadRequest, tt.message)
+
+			var n int
+			if err := database.SqlDB.QueryRow(
+				`SELECT COUNT(*) FROM pats WHERE user_id = ?`, localID,
+			).Scan(&n); err != nil {
+				t.Fatalf("failed to count the local user's tokens: %v", err)
+			}
+			if n != 0 {
+				t.Errorf("the local user has %d tokens, want 0", n)
+			}
+		})
+	}
+
+	t.Run("name of 255 characters is accepted", func(t *testing.T) {
+		body := fmt.Sprintf(`{"name": %q, "permissions": ["tokens:read"]}`, strings.Repeat("a", 255))
+		rec := sendJSON(t, admin, http.MethodPost, "/users/"+localID+"/tokens", body)
+		if rec.Code != http.StatusCreated {
+			t.Errorf("expected HTTP 201, got %d; body: %s", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+// TestCreateUserToken_ListedForAdminAndOwner verifies that a token an admin
+// created shows in the admin's GET /users/:id/tokens and in the owner's
+// GET /user/tokens, in both without the plaintext token or its hash.
+func TestCreateUserToken_ListedForAdminAndOwner(t *testing.T) {
+	database := openUserTokenDB(t)
+	admin := newUserTokenServer(t, database, adminTokenAuthMiddleware())
+	localID := insertLocalTestUser(t, database, "agent-1", "active")
+
+	rec := sendJSON(t, admin, http.MethodPost, "/users/"+localID+"/tokens",
+		`{"name": "agent", "permissions": ["tokens:read"]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected HTTP 201, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	var created createPATResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("failed to parse response: %v", err)
+	}
+
+	owner := newUserTokenServer(t, database, patAuthMiddleware(localID, []string{"tokens:read"}))
+	lists := map[string]*httptest.ResponseRecorder{
+		"admin list": sendGET(t, admin, "/users/"+localID+"/tokens"),
+		"owner list": sendGET(t, owner, "/user/tokens"),
+	}
+
+	for name, list := range lists {
+		t.Run(name, func(t *testing.T) {
+			if list.Code != http.StatusOK {
+				t.Fatalf("expected HTTP 200, got %d; body: %s", list.Code, list.Body.String())
+			}
+			var entries []map[string]any
+			if err := json.Unmarshal(list.Body.Bytes(), &entries); err != nil {
+				t.Fatalf("failed to parse list: %v; body: %s", err, list.Body.String())
+			}
+			if len(entries) != 1 {
+				t.Fatalf("list has %d entries, want 1", len(entries))
+			}
+			entry := entries[0]
+			if entry["token_id"] != created.TokenID || entry["name"] != "agent" {
+				t.Errorf("entry has token_id %v and name %v, want %q and %q",
+					entry["token_id"], entry["name"], created.TokenID, "agent")
+			}
+			if perms, _ := entry["permissions"].([]any); len(perms) != 1 || perms[0] != "tokens:read" {
+				t.Errorf("entry permissions = %v, want [tokens:read]", entry["permissions"])
+			}
+			for _, key := range []string{"token", "secret_hash"} {
+				if _, exists := entry[key]; exists {
+					t.Errorf("entry holds the key %q", key)
+				}
+			}
+			if strings.Contains(list.Body.String(), created.Token) {
+				t.Error("the list holds the plaintext token")
+			}
+		})
+	}
+}
