@@ -672,10 +672,21 @@ Creates a new user account.
 |---|---|---|---|
 | `username` | string | Yes | Unique username |
 | `email` | string | Yes | Email address |
-| `provider` | string | Yes | OAuth provider name |
-| `provider_id` | string | Yes | Provider-specific user identifier |
+| `provider` | string | No | OAuth provider name. Given together with `provider_id`, or not at all |
+| `provider_id` | string | No | Provider-specific user identifier. Given together with `provider`, or not at all |
 
 The new user is created with `role=user`, `status=active`, and an empty `full_name`.
+
+With `provider` and `provider_id` the user carries that OAuth identity and logs
+in through that provider. With neither of them (absent, or an empty string) the
+user is a **local user**: a user with no OAuth identity, for a server that runs
+without an identity provider or for a service account. Its `provider` is
+`local` and its `provider_id` is its own `id`. A local user cannot log in
+through a provider and cannot be promoted to admin; an admin lists, shows,
+updates, blocks, unblocks and deletes it as any other user.
+
+The provider name `local` is reserved and cannot be given in a request. The
+name is matched exactly, so `Local` is a provider like any other.
 
 **Response:**
 
@@ -687,7 +698,10 @@ The new user is created with `role=user`, `status=active`, and an empty `full_na
 
 | Status | Condition |
 |---|---|
-| 400 | Missing required field |
+| 400 | `missing required field: username` or `missing required field: email` |
+| 400 | `missing required field: provider` or `missing required field: provider_id`, when only one of the two is given |
+| 400 | `provider "local" is reserved`, when `provider` is `local` |
+| 403 | Caller is not an admin |
 | 409 | Username already exists, email already exists, or provider identity already exists |
 
 ---
@@ -791,6 +805,10 @@ role, returns 200 with no changes.
 | 200 | User object with `role=admin` |
 
 **Errors:** 401, 403, 404
+
+| Status | Condition |
+|---|---|
+| 409 | `local users cannot be admins`: the user is a local user (`provider` is `local`). Nothing is changed |
 
 ---
 

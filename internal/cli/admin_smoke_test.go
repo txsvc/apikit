@@ -116,13 +116,16 @@ func TestSMOKE3_AdminUsersCreateMissingProviderID(t *testing.T) {
 		"users", "create",
 		"--username", "alice",
 		"--email", "alice@example.com",
-		"--provider", "local",
+		"--provider", "github",
 		// --provider-id is intentionally missing
 	)
 
 	// Expect error (exit code 2 for client errors).
 	if err == nil {
 		t.Fatal("expected non-nil error for missing flag")
+	}
+	if code := cli.ExitCode(err); code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
 	}
 
 	// stdout contains the error envelope with the missing-flag message.

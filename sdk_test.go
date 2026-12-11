@@ -13,6 +13,12 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/labstack/echo/v4"
+
+	"github.com/txsvc/apikit/internal/auth"
+	"github.com/txsvc/apikit/internal/db"
+	"github.com/txsvc/apikit/internal/handlers"
 )
 
 // ---------------------------------------------------------------------------
@@ -2112,6 +2118,46 @@ func TestCreateUser(t *testing.T) {
 	}
 	if !strings.Contains(string(capturedBody), `"username":"bob"`) {
 		t.Errorf("request body missing username: %s", capturedBody)
+	}
+}
+
+// TestCreateUser_LocalUser verifies that CreateUser with no provider and no
+// provider ID returns the local user the real user handlers create.
+func TestCreateUser_LocalUser(t *testing.T) {
+	database, err := db.OpenMemory()
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+
+	e := echo.New()
+	g := e.Group("/api/v1")
+	g.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			auth.SetAuthInfo(c, &auth.AuthInfo{CredentialType: "api_key", UserID: "admin-1", Role: "admin"})
+			return next(c)
+		}
+	})
+	handlers.RegisterUserHandlers(g, database.SqlDB)
+	server := httptest.NewServer(e)
+	defer server.Close()
+
+	client := NewClient(server.URL, WithAPIKey("key"))
+	user, err := client.CreateUser(context.Background(), &CreateUserRequest{
+		Username: "agent-1",
+		Email:    "agent-1@example.com",
+	})
+	if err != nil {
+		t.Fatalf("CreateUser returned error: %v", err)
+	}
+	if user == nil {
+		t.Fatal("CreateUser returned nil user")
+	}
+	if user.Provider != "local" {
+		t.Errorf("user.Provider = %q, want %q", user.Provider, "local")
+	}
+	if user.ID == "" || user.ProviderID != user.ID {
+		t.Errorf("user.ProviderID = %q, want the user's id %q", user.ProviderID, user.ID)
 	}
 }
 

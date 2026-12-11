@@ -187,6 +187,32 @@ class TestCreateUser:
             "provider_id": "gh-1",
         }
 
+    @respx.mock
+    def test_create_user_without_provider_creates_local_user(self) -> None:
+        """POST /users with username and email alone returns a local user."""
+        local_user = {
+            **SAMPLE_USER_DICT,
+            "username": "agent-1",
+            "email": "agent-1@example.com",
+            "provider": "local",
+            "provider_id": "usr_123",
+        }
+        route = respx.post(
+            "https://api.example.com/api/v1/users"
+        ).mock(return_value=httpx.Response(201, json=local_user))
+        c = Client("https://api.example.com", api_key="tok")
+        result = c.create_user(
+            username="agent-1", email="agent-1@example.com"
+        )
+        assert isinstance(result, User)
+        assert result.provider == "local"
+        assert result.provider_id == result.id
+        body = json.loads(route.calls.last.request.content)
+        assert body == {
+            "username": "agent-1",
+            "email": "agent-1@example.com",
+        }
+
 
 # ===========================================================================
 # TS-11-54: update_user_by_id() PATCH /users/{id} with body, returns User

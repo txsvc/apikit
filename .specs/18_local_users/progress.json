@@ -3,27 +3,361 @@
   "spec_id": "18",
   "spec_name": "local_users",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-10T21:23:26Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_LocalUser",
+              "failed": {
+                "at": "2026-12-10T21:13:34Z",
+                "tree": "80616427e990a30d6ae482f75f1f1df1f7784def"
+              },
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "no_red": "a request naming only one of provider and provider_id is already refused with this message; the existing table covers it and gains the row-count assertion",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_MissingFields",
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_ReservedProviderLocal",
+              "failed": {
+                "at": "2026-12-10T21:13:34Z",
+                "tree": "80616427e990a30d6ae482f75f1f1df1f7784def"
+              },
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "no_red": "unchanged behaviour: the request with both fields given is created as before, covered by the existing tests",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_Success",
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            },
+            {
+              "test": "./internal/handlers:TestCreateUser_FreeFormProvider",
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.5",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_LocalUserDuplicate",
+              "failed": {
+                "at": "2026-12-10T21:13:34Z",
+                "tree": "80616427e990a30d6ae482f75f1f1df1f7784def"
+              },
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.6",
+          "no_red": "the admin check already runs before the body is read, so a caller that is not admin-level is refused before and after the change",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestCreateUser_LocalUserNotAdmin",
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.7",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestLocalUser_AdminEndpoints",
+              "failed": {
+                "at": "2026-12-10T21:13:34Z",
+                "tree": "80616427e990a30d6ae482f75f1f1df1f7784def"
+              },
+              "passed": {
+                "at": "2026-12-10T21:14:47Z",
+                "tree": "73857eeea83c6491cda87ec06f0646fdc12e534c"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/handlers:TestPromoteUser_LocalUserRefused",
+              "failed": {
+                "at": "2026-12-10T21:15:51Z",
+                "tree": "f35c79f402f35d591d769f17ce9eea9c2a544bee"
+              },
+              "passed": {
+                "at": "2026-12-10T21:17:14Z",
+                "tree": "a83b853b30193903ae2992971ce326c0b743b343"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "no_red": "the unique index on users.email already refuses the insert and the callback maps it to 409 user already exists; the test pins that for a local user",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestIntegration_CallbackEmailOfLocalUserRefused",
+              "passed": {
+                "at": "2026-12-10T21:17:14Z",
+                "tree": "a83b853b30193903ae2992971ce326c0b743b343"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "no_red": "no provider named local is ever registered, so the callback already answers unknown provider: local; the test pins it and the config check of REQ-2.4 keeps it true",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestIntegration_CallbackProviderLocalRefused",
+              "passed": {
+                "at": "2026-12-10T21:17:14Z",
+                "tree": "a83b853b30193903ae2992971ce326c0b743b343"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.4",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestConfig_OAuthProviderReservedName",
+              "failed": {
+                "at": "2026-12-10T21:15:51Z",
+                "tree": "f35c79f402f35d591d769f17ce9eea9c2a544bee"
+              },
+              "passed": {
+                "at": "2026-12-10T21:17:14Z",
+                "tree": "a83b853b30193903ae2992971ce326c0b743b343"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.5",
+          "no_red": "the change alters no schema statement and no migration, so Open keeps the rows before and after it",
+          "tests": [
+            {
+              "test": "./internal/db:TestOpen_ExistingDatabaseKeepsUsersAndCredentials",
+              "passed": {
+                "at": "2026-12-10T21:17:14Z",
+                "tree": "a83b853b30193903ae2992971ce326c0b743b343"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAdminUsersCreateLocalUser",
+              "failed": {
+                "at": "2026-12-10T21:18:30Z",
+                "tree": "c3915b48c87e889efd0cd74200a8cc90336dec43"
+              },
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            },
+            {
+              "test": "./internal/cli:TestUsersRunner_CreateUserRequestBody",
+              "failed": {
+                "at": "2026-12-10T21:18:30Z",
+                "tree": "c3915b48c87e889efd0cd74200a8cc90336dec43"
+              },
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "no_red": "a command naming one of the two flags was already refused with this envelope while both were required; the rewritten tests add the exit code and that nothing is sent",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAdminUsersCreateMissingProvider",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            },
+            {
+              "test": "./internal/cli:TestAdminUsersCreateMissingProviderID",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            },
+            {
+              "test": "./internal/cli:TestSMOKE3_AdminUsersCreateMissingProviderID",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "no_red": "unchanged behaviour: the command with all four flags, covered by the existing tests",
+          "tests": [
+            {
+              "test": "./internal/cli:TestAdminUsersCreateCommand",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            },
+            {
+              "test": "./internal/cli:TestAdminUsersCreateAgentInterface",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.1",
+          "no_red": "the Go client already sends empty provider fields, which the server of task 1 reads as absent; the test confirms it against the real handlers and the client code does not change",
+          "tests": [
+            {
+              "test": ".:TestCreateUser_LocalUser",
+              "passed": {
+                "at": "2026-12-10T21:20:10Z",
+                "tree": "99d06ba11c7318b0d12d70134d6dec60eb056533"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-4.2",
+          "no_red": "the covering test is pytest packages/sdk-python/tests/test_admin_endpoints.py::TestCreateUser::test_create_user_without_provider_creates_local_user, which this package's test commands cannot run (go test only); it was run by hand before the change and failed with TypeError: create_user() missing 2 required keyword-only arguments: 'provider' and 'provider_id'. The Go test named here checks the contract the Python client follows",
+          "tests": [
+            {
+              "test": "./api:TestOpenAPIPostUsers",
+              "failed": {
+                "at": "2026-12-10T21:21:03Z",
+                "tree": "d788343e5a2807686464539e918f34b039812875"
+              },
+              "passed": {
+                "at": "2026-12-10T21:22:07Z",
+                "tree": "2f26bdf79a88560490bc954a2f6e49d0da1af6a7"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "tests": [
+            {
+              "test": "./api:TestOpenAPIPostUsers",
+              "failed": {
+                "at": "2026-12-10T21:21:03Z",
+                "tree": "d788343e5a2807686464539e918f34b039812875"
+              },
+              "passed": {
+                "at": "2026-12-10T21:22:07Z",
+                "tree": "2f26bdf79a88560490bc954a2f6e49d0da1af6a7"
+              }
+            },
+            {
+              "test": "./api:TestOpenAPIPromoteUser",
+              "failed": {
+                "at": "2026-12-10T21:21:03Z",
+                "tree": "d788343e5a2807686464539e918f34b039812875"
+              },
+              "passed": {
+                "at": "2026-12-10T21:22:07Z",
+                "tree": "2f26bdf79a88560490bc954a2f6e49d0da1af6a7"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "tests": [
+            {
+              "test": ".:TestServer_AdminCreatesLocalUserWithAKC",
+              "passed": {
+                "at": "2026-12-10T21:23:26Z",
+                "tree": "e4733f04f0c079d69b15a5ec4587e5b2cfc09221"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

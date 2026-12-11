@@ -331,6 +331,22 @@ Any OAuth provider must implement four methods:
    - **Key generation:** Generate a new API key and insert it.
 6. **Response.** Return 200 with the user object and the new API key (including plaintext secret).
 
+### Local users and logins
+
+A local user is a user an admin created without an OAuth identity
+(`POST /users` with neither `provider` nor `provider_id`); its `provider` is
+`local`. No login can claim it:
+
+- A callback whose provider reports the email of a local user is refused with
+  409 `user already exists`. No API key is issued and the local user is not
+  changed.
+- A callback with `"provider": "local"` is refused with 400
+  `unknown provider: local`. No provider can carry that name: a configuration
+  with an `[[oauth.providers]]` entry named `local` does not load.
+
+A local user is never an admin: `POST /users/:id/promote` answers 409
+`local users cannot be admins`.
+
 ### Auto-promotion (admin seeding)
 
 On first boot, the operator provides `--admin-email`. When the first user logs in via OAuth and their email matches the stored `admin_email`:

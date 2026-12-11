@@ -334,6 +334,7 @@ akc orgs list
 akc admin users list --include-blocked
 akc admin users create --username alice --email alice@example.com \
     --provider github --provider-id 12345
+akc admin users create --username agent-1 --email agent-1@example.com   # a local user, no OAuth identity
 akc admin users promote <id>
 akc admin users block <id>
 akc admin orgs create --name "Acme" --slug acme --url "https://acme.com"

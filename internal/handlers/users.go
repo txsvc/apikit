@@ -166,8 +166,17 @@ func RegisterUserHandlers(g *echo.Group, database *sql.DB, hooks ...any) {
 
 }
 
+// localProvider is the provider of a local user: a user with no OAuth
+// identity, created by an admin. The name is reserved; it cannot be given in
+// a request and cannot be the name of an OAuth provider.
+const localProvider = "local"
+
 // createUser handles POST /users — creates a new user record.
-// Requires admin access. Validates all four required fields, generates a UUID,
+// Requires admin access. username and email are required. provider and
+// provider_id are given together or not at all; an empty value counts as
+// absent. With both given the user carries that OAuth identity. With neither
+// the user is a local user: its provider is "local" and its provider_id is
+// its own id. The provider name "local" itself is refused. Generates a UUID,
 // inserts into the users table, and returns HTTP 201 with the created User.
 // Detects unique constraint violations on username, email, and
 // (provider, provider_id) and reports each as HTTP 409.
@@ -190,25 +199,43 @@ func (h *userHandlers) createUser(c echo.Context) error {
 	}{
 		{req.Username, "username"},
 		{req.Email, "email"},
-		{req.Provider, "provider"},
-		{req.ProviderID, "provider_id"},
 	} {
 		if check.value == "" {
 			return apiutil.WriteAPIError(c, http.StatusBadRequest, "missing required field: "+check.field)
 		}
 	}
 
+	// The reserved name is refused before a missing provider_id is reported,
+	// so that a caller is not sent from one refusal into the next.
+	if req.Provider == localProvider {
+		return apiutil.WriteAPIError(c, http.StatusBadRequest, `provider "local" is reserved`)
+	}
+
+	// provider and provider_id come as a pair. Neither one makes a local user.
+	if req.Provider != "" && req.ProviderID == "" {
+		return apiutil.WriteAPIError(c, http.StatusBadRequest, "missing required field: provider_id")
+	}
+	if req.Provider == "" && req.ProviderID != "" {
+		return apiutil.WriteAPIError(c, http.StatusBadRequest, "missing required field: provider")
+	}
+
+	id := uuid.New().String()
+	provider, providerID := req.Provider, req.ProviderID
+	if provider == "" {
+		provider, providerID = localProvider, id
+	}
+
 	// Build user record with defaults (07-REQ-2.1).
 	now := db.FormatTime(time.Now().UTC())
 	user := User{
-		ID:         uuid.New().String(),
+		ID:         id,
 		Username:   req.Username,
 		Email:      req.Email,
 		FullName:   "",
 		Role:       "user",
 		Status:     "active",
-		Provider:   req.Provider,
-		ProviderID: req.ProviderID,
+		Provider:   provider,
+		ProviderID: providerID,
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
@@ -555,8 +582,10 @@ func (h *userHandlers) deleteUser(c echo.Context) error {
 }
 
 // promoteUser handles POST /users/:id/promote — sets user role to admin.
-// Requires admin access. Idempotent: if the user already has role='admin',
-// returns 200 with the existing user object without modifying the database.
+// Requires admin access. A local user is refused with HTTP 409 and nothing is
+// written: a local user is never an admin. Idempotent: if the user already
+// has role='admin', returns 200 with the existing user object without
+// modifying the database.
 func (h *userHandlers) promoteUser(c echo.Context) error {
 	// Auth check: admin only (07-REQ-6.4, 07-PROP-5).
 	if err := auth.RequireAdmin(c); err != nil {
@@ -585,6 +614,12 @@ func (h *userHandlers) promoteUser(c echo.Context) error {
 			return apiutil.WriteAPIError(c, http.StatusNotFound, "user not found")
 		}
 		return apiutil.WriteAPIError(c, http.StatusInternalServerError, "internal server error")
+	}
+
+	// A local user is never an admin. Checked before the idempotent answer,
+	// so that the refusal does not depend on the role the row holds.
+	if user.Provider == localProvider {
+		return apiutil.WriteAPIError(c, http.StatusConflict, "local users cannot be admins")
 	}
 
 	// Idempotent: already admin → return unchanged (07-REQ-6.2).

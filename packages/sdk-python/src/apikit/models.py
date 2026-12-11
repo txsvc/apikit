@@ -290,12 +290,16 @@ class UpdateUserRequest:
 
 @dataclass
 class CreateUserRequest:
-    """Internal request model for creating a user."""
+    """Internal request model for creating a user.
+
+    ``provider`` and ``provider_id`` are left out of the request when they
+    are ``None``; the server then creates a local user.
+    """
 
     username: str
     email: str
-    provider: str
-    provider_id: str
+    provider: str | None = None
+    provider_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a plain dict, omitting None optional fields."""

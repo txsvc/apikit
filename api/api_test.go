@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1551,8 +1552,8 @@ func TestOpenAPIGetUserOrgs(t *testing.T) {
 // ============================================================================
 
 // TestOpenAPIPostUsers verifies POST /users: admin bearerAuth, request body
-// requires username, email, provider, provider_id; responses 201 (User), 400,
-// 401, 403, 409, 415; Cache-Control: no-store, X-Request-ID.
+// requires username and email, with provider and provider_id optional;
+// responses 201 (User), 400, 401, 403, 409, 415; Cache-Control: no-store, X-Request-ID.
 func TestOpenAPIPostUsers(t *testing.T) {
 	doc := loadSpec(t)
 	label := "POST /users"
@@ -1560,15 +1561,16 @@ func TestOpenAPIPostUsers(t *testing.T) {
 
 	assertBearerAuth(t, op, label)
 
-	// Request body: requires username, email, provider, provider_id.
+	// Request body: requires username and email, and nothing else. provider
+	// and provider_id are optional properties: without them the user is local.
 	schema := requireRequestBodySchema(t, op, label)
-	requiredSet := make(map[string]bool)
-	for _, r := range schema.Required {
-		requiredSet[r] = true
+	required := slices.Sorted(slices.Values(schema.Required))
+	if !slices.Equal(required, []string{"email", "username"}) {
+		t.Errorf("%s: request body requires %v, want exactly email and username", label, required)
 	}
 	for _, field := range []string{"username", "email", "provider", "provider_id"} {
-		if !requiredSet[field] {
-			t.Errorf("%s: request body should require '%s'", label, field)
+		if schema.Properties == nil || schema.Properties.GetOrZero(field) == nil {
+			t.Errorf("%s: request body should have the property '%s'", label, field)
 		}
 	}
 
@@ -1714,7 +1716,8 @@ func TestOpenAPIPatchUsersById(t *testing.T) {
 // ============================================================================
 
 // TestOpenAPIPromoteUser verifies POST /users/{id}/promote: admin bearerAuth,
-// 200 returns User object, 401/403/404 defined, description mentions role=admin.
+// 200 returns User object, 401/403/404 and 409 (a local user) defined,
+// description mentions role=admin.
 func TestOpenAPIPromoteUser(t *testing.T) {
 	doc := loadSpec(t)
 	label := "POST /users/{id}/promote"
@@ -1725,8 +1728,8 @@ func TestOpenAPIPromoteUser(t *testing.T) {
 	// 200 response: User object.
 	assertResponseDefined(t, op, "200", label)
 
-	// Error responses.
-	for _, code := range []string{"401", "403", "404"} {
+	// Error responses. 409 is the refusal of a local user.
+	for _, code := range []string{"401", "403", "404", "409"} {
 		assertResponseDefined(t, op, code, label)
 	}
 

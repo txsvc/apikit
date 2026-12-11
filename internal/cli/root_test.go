@@ -2,9 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1150,5 +1154,63 @@ func TestDefaultNewAPIClient(t *testing.T) {
 	}
 	if cmdClient.APIKey() != "test-api-key" {
 		t.Errorf("expected API key 'test-api-key', got %q", cmdClient.APIKey())
+	}
+}
+
+// TestUsersRunner_CreateUserRequestBody verifies the body the users runner
+// built from a CmdClient sends to POST /users: username and email alone for
+// a local user, and all four values when a provider identity is given.
+func TestUsersRunner_CreateUserRequestBody(t *testing.T) {
+	tests := []struct {
+		name       string
+		provider   string
+		providerID string
+		want       map[string]string
+	}{
+		{
+			name: "local user",
+			want: map[string]string{"username": "agent-1", "email": "agent-1@example.com"},
+		},
+		{
+			name:       "provider identity",
+			provider:   "github",
+			providerID: "4711",
+			want: map[string]string{
+				"username": "agent-1", "email": "agent-1@example.com",
+				"provider": "github", "provider_id": "4711",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var method, path string
+			var got map[string]string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				method, path = r.Method, r.URL.Path
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+					t.Errorf("request body is not a JSON object of strings: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":"u9","username":"agent-1"}`))
+			}))
+			defer server.Close()
+
+			runner := buildUsersRunner(NewCmdClient(server.URL, "ak_k_s"))
+			result, err := runner.CreateUser(context.Background(), "agent-1", "agent-1@example.com", tt.provider, tt.providerID)
+			if err != nil {
+				t.Fatalf("CreateUser returned error: %v", err)
+			}
+			if result == nil {
+				t.Error("CreateUser returned no result")
+			}
+			if method != http.MethodPost || path != "/api/v1/users" {
+				t.Errorf("request = %s %s, want POST /api/v1/users", method, path)
+			}
+			if !maps.Equal(got, tt.want) {
+				t.Errorf("request body = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

@@ -85,6 +85,9 @@ type AuthCallbackResponse struct {
 }
 
 // CreateUserRequest is the request body for creating a new user.
+// Provider and ProviderID are set together or left empty together; left
+// empty, the server creates a local user. The provider name "local" itself
+// is reserved and refused.
 type CreateUserRequest struct {
 	Username   string `json:"username"`
 	Email      string `json:"email"`

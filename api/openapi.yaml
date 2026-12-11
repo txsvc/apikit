@@ -108,10 +108,14 @@ components:
           description: Access level of the user.
         provider:
           type: string
-          description: OAuth identity provider name (e.g. github, google).
+          description: >-
+            OAuth identity provider name (e.g. github, google), or "local"
+            for a local user, which has no OAuth identity.
         provider_id:
           type: string
-          description: Unique user identifier assigned by the OAuth provider.
+          description: >-
+            Unique user identifier assigned by the OAuth provider. For a
+            local user, the user's own id.
         created_at:
           type: string
           format: date-time
@@ -1086,9 +1090,15 @@ paths:
       operationId: createUser
       summary: Create a user (admin)
       description: >-
-        Create a new user. Admin only. Request body must use Content-Type:
-        application/json or receive 415. Response body uses Content-Type:
-        application/json; charset=utf-8.
+        Create a new user. Admin only. With provider and provider_id the
+        user carries that OAuth identity. With neither of them (absent or
+        empty) the user is a local user: it has no OAuth identity, its
+        provider is "local" and its provider_id is its own id. Returns 400
+        with "missing required field: provider" or "missing required field:
+        provider_id" when only one of the two is given, and 400 with
+        'provider "local" is reserved' when provider is "local". Request body
+        must use Content-Type: application/json or receive 415. Response body
+        uses Content-Type: application/json; charset=utf-8.
       security:
         - bearerAuth: []
       requestBody:
@@ -1100,8 +1110,6 @@ paths:
               required:
                 - username
                 - email
-                - provider
-                - provider_id
               properties:
                 username:
                   type: string
@@ -1111,10 +1119,14 @@ paths:
                   description: Email address for the user.
                 provider:
                   type: string
-                  description: OAuth provider name.
+                  description: >-
+                    OAuth provider name. Optional; given together with
+                    provider_id or not at all. The name "local" is reserved.
                 provider_id:
                   type: string
-                  description: Unique user identifier from the OAuth provider.
+                  description: >-
+                    Unique user identifier from the OAuth provider. Optional;
+                    given together with provider or not at all.
       responses:
         '201':
           description: User created successfully.
@@ -1308,7 +1320,8 @@ paths:
       summary: Promote user to admin
       description: >-
         Grant the admin role to a user. Admin only. Returns User with
-        role=admin.
+        role=admin. Returns 409 with "local users cannot be admins" if the
+        target is a local user (provider "local").
       security:
         - bearerAuth: []
       parameters:
@@ -1336,6 +1349,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /users/{id}/demote:
     post:

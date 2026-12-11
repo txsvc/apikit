@@ -993,53 +993,93 @@ func TestAdminUsersCreateMissingEmail(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// TS-14-E7: akc admin users create without --provider exits with code 2
-// and prints the missing-flag error envelope.
-// Requirement: 14-REQ-6.E3
+// akc admin users create without --provider and --provider-id creates a
+// local user: the runner gets both empty and the returned user is printed.
+// ---------------------------------------------------------------------------
+
+func TestAdminUsersCreateLocalUser(t *testing.T) {
+	mock := &mockAdminUsersClient{
+		createUserResult: &apikit.User{ID: "u9", Username: "agent-1", Email: "agent-1@example.com", Provider: "local", ProviderID: "u9"},
+	}
+
+	stdout, err := executeAdminCmdWithClient(makeUsersRunner(mock),
+		"users", "create",
+		"--username", "agent-1",
+		"--email", "agent-1@example.com",
+	)
+
+	if err != nil {
+		t.Fatalf("expected nil error, got: %v", err)
+	}
+	if code := cli.ExitCode(err); code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if !mock.createUserCalled || mock.createUserReq == nil {
+		t.Fatal("CreateUser was not called")
+	}
+	if mock.createUserReq.Username != "agent-1" || mock.createUserReq.Email != "agent-1@example.com" {
+		t.Errorf("req = %+v, want username agent-1 and email agent-1@example.com", mock.createUserReq)
+	}
+	if mock.createUserReq.Provider != "" || mock.createUserReq.ProviderID != "" {
+		t.Errorf("req.Provider = %q, req.ProviderID = %q, want both empty",
+			mock.createUserReq.Provider, mock.createUserReq.ProviderID)
+	}
+
+	var user apikit.User
+	if err := json.Unmarshal([]byte(stdout), &user); err != nil {
+		t.Fatalf("stdout is not a user object: %v\nstdout: %q", err, stdout)
+	}
+	if user.ID != "u9" || user.Provider != "local" || user.ProviderID != "u9" {
+		t.Errorf("printed user = %+v, want the user the runner returned", user)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// akc admin users create with only one of --provider and --provider-id is
+// refused: the missing-flag error envelope names the missing one, the exit
+// code is 2 and nothing is sent.
 // ---------------------------------------------------------------------------
 
 func TestAdminUsersCreateMissingProvider(t *testing.T) {
-	stdout, err := executeAdminCmd(
+	mock := &mockAdminUsersClient{}
+
+	stdout, err := executeAdminCmdWithClient(makeUsersRunner(mock),
 		"users", "create",
 		"--username", "bob",
 		"--email", "b@x.com",
 		"--provider-id", "p1",
 	)
 
-	if err == nil {
-		t.Error("expected error when --provider is missing")
-	}
-
-	if stdout == "" {
-		t.Fatal("stdout is empty; expected JSON error envelope")
-	}
-	env := parseErrorEnvelope(t, stdout)
-	if env.Error.Code != 0 {
-		t.Errorf("error.code = %d, want 0", env.Error.Code)
-	}
-	if env.Error.Message != "missing required flag: --provider" {
-		t.Errorf("error.message = %q, want %q", env.Error.Message, "missing required flag: --provider")
-	}
+	assertCreateRefusedForMissingFlag(t, mock, stdout, err, "provider")
 }
 
-// ---------------------------------------------------------------------------
-// TS-14-E8: akc admin users create without --provider-id exits with
-// code 2 and prints the missing-flag error envelope.
-// Requirement: 14-REQ-6.E4
-// ---------------------------------------------------------------------------
-
 func TestAdminUsersCreateMissingProviderID(t *testing.T) {
-	stdout, err := executeAdminCmd(
+	mock := &mockAdminUsersClient{}
+
+	stdout, err := executeAdminCmdWithClient(makeUsersRunner(mock),
 		"users", "create",
 		"--username", "bob",
 		"--email", "b@x.com",
-		"--provider", "local",
+		"--provider", "github",
 	)
 
-	if err == nil {
-		t.Error("expected error when --provider-id is missing")
-	}
+	assertCreateRefusedForMissingFlag(t, mock, stdout, err, "provider-id")
+}
 
+// assertCreateRefusedForMissingFlag checks the outcome of a users create
+// command that names only one of --provider and --provider-id.
+func assertCreateRefusedForMissingFlag(t *testing.T, mock *mockAdminUsersClient, stdout string, err error, missing string) {
+	t.Helper()
+
+	if err == nil {
+		t.Fatalf("expected error when --%s is missing", missing)
+	}
+	if code := cli.ExitCode(err); code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if mock.createUserCalled {
+		t.Errorf("CreateUser was called despite missing --%s flag", missing)
+	}
 	if stdout == "" {
 		t.Fatal("stdout is empty; expected JSON error envelope")
 	}
@@ -1047,8 +1087,8 @@ func TestAdminUsersCreateMissingProviderID(t *testing.T) {
 	if env.Error.Code != 0 {
 		t.Errorf("error.code = %d, want 0", env.Error.Code)
 	}
-	if env.Error.Message != "missing required flag: --provider-id" {
-		t.Errorf("error.message = %q, want %q", env.Error.Message, "missing required flag: --provider-id")
+	if want := "missing required flag: --" + missing; env.Error.Message != want {
+		t.Errorf("error.message = %q, want %q", env.Error.Message, want)
 	}
 }
 
