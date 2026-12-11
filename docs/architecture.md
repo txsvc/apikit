@@ -99,6 +99,7 @@ github.com/txsvc/apikit
 |       |-- runners.go      UsersRunner, OrgsRunner, KeysRunner, TokensRunner (DI)
 |       |-- output.go       ExitCode, PrintError, PrintJSON, Warnf
 |       |-- help.go         Custom help command, --json tree walker
+|       |-- tls.go          CA file trust pool, trusting HTTP client, untrusted-certificate error
 |       |-- context.go      Context key types and accessors
 |       |-- helpers.go      parseKeyID, validateExpires, parsePermissions, openBrowser
 |       |-- version.go      Version command

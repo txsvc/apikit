@@ -64,9 +64,10 @@ func versionRunE(cmd *cobra.Command, _ []string) error {
 	// Optionally resolve endpoint_url (required: false).
 	endpointURL := ResolveEndpointURL(cmd)
 	if endpointURL != "" {
-		sv, err := fetchServerVersion(cmd.Context(), endpointURL)
+		sv, err := fetchServerVersion(cmd.Context(), endpointURL, ResolveCAFile(cmd))
 		if err != nil {
-			// Server unreachable or timed out — omit server_version, warn on stderr.
+			// Server unreachable or timed out, CA file unusable, or server
+			// certificate not trusted — omit server_version, warn on stderr.
 			Warnf("warning: could not reach server: %v\n", err)
 		} else {
 			output.ServerVersion = sv
@@ -85,7 +86,17 @@ func versionRunE(cmd *cobra.Command, _ []string) error {
 // internal/cli and the root apikit package. The HTTP call is equivalent to
 // apikit.Client.Version(ctx) which calls GET /version (probe endpoint,
 // bypasses mount point).
-func fetchServerVersion(parent context.Context, baseURL string) (*versionResponse, error) {
+//
+// With a CA file set and an https baseURL the server's certificate may also
+// be signed by a CA of that file. A CA file that cannot be used is returned
+// as the error before any request is sent, and a certificate that fails
+// verification as "server certificate is not trusted: <baseURL>: <reason>".
+func fetchServerVersion(parent context.Context, baseURL, caFile string) (*versionResponse, error) {
+	httpClient, err := trustingHTTPClient(baseURL, caFile)
+	if err != nil {
+		return nil, err
+	}
+
 	ctx, cancel := context.WithTimeout(parent, versionTimeout)
 	defer cancel()
 
@@ -97,8 +108,11 @@ func fetchServerVersion(parent context.Context, baseURL string) (*versionRespons
 	}
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
+		if certErr := untrustedCertificateError(baseURL, err); certErr != nil {
+			return nil, certErr
+		}
 		return nil, fmt.Errorf("executing request: %w", err)
 	}
 	defer resp.Body.Close()

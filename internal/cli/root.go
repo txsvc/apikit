@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/spf13/cobra"
 )
@@ -15,7 +16,8 @@ var rootCmd *cobra.Command
 
 // RootCommand constructs and returns the root Cobra command for the CLI.
 // The returned command has SilenceErrors and SilenceUsage set to true,
-// persistent flags for --endpoint-url, --user-id, --api-key, and --json,
+// persistent flags for --endpoint-url, --user-id, --api-key, --ca-file, and
+// --json,
 // and a PersistentPreRunE that handles auth annotation checks and
 // credential resolution.
 //
@@ -37,6 +39,7 @@ func RootCommand() *cobra.Command {
 	rootCmd.PersistentFlags().String("endpoint-url", "", "Server endpoint URL")
 	rootCmd.PersistentFlags().String("user-id", "", "Authenticated user UUID")
 	rootCmd.PersistentFlags().String("api-key", "", "API key")
+	rootCmd.PersistentFlags().String("ca-file", "", "PEM file of CA certificates to trust in addition to the system's")
 	rootCmd.PersistentFlags().Bool("json", false, "Output in JSON format (for help commands)")
 
 	// Register subcommands.
@@ -113,8 +116,29 @@ func RootCommand() *cobra.Command {
 		}
 		userID, _ := ResolveField("user_id", "--user-id", uidFlag, uidChanged, PrefixedEnvVar("USER_ID"), uidConfig, false)
 
-		// Construct the API client.
+		// ca_file — optional. With an https endpoint the file is read here,
+		// so that a file that cannot be used fails the command before any
+		// connection is opened.
+		caFlag, _ := cmd.Flags().GetString("ca-file")
+		caChanged := cmd.Flags().Changed("ca-file")
+		var caConfig string
+		if cfg != nil {
+			caConfig = cfg.CAFile
+		}
+		caFile := resolveCAFile(caFlag, caChanged, caConfig)
+		httpClient, err := trustingHTTPClient(endpointURL, caFile)
+		if err != nil {
+			return err
+		}
+
+		// Construct the API client. With a CA file in use it sends its
+		// requests through the client that trusts the file's authorities,
+		// and so do the admin runners and a project's own commands, which
+		// all send through it.
 		client := newAPIClient(endpointURL, apiKey)
+		if c, ok := client.(*CmdClient); ok && httpClient != http.DefaultClient {
+			c.httpClient = httpClient
+		}
 
 		// For admin commands, wrap the client in the appropriate Runner
 		// so admin command RunE functions can type-assert it.

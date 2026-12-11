@@ -81,6 +81,9 @@ func TestInitConfigCreatesConfigTomlFromTemplate(t *testing.T) {
 	if !strings.Contains(string(content), `api_key = ""`) {
 		t.Error(`config.toml should contain 'api_key = ""'`)
 	}
+	if !strings.Contains(string(content), `ca_file = ""`) {
+		t.Error(`config.toml should contain 'ca_file = ""'`)
+	}
 }
 
 // =========================================================================
@@ -124,6 +127,7 @@ func TestCLIConfigTOMLRoundTrip(t *testing.T) {
 		EndpointURL: "e",
 		UserID:      "u",
 		APIKey:      "k",
+		CAFile:      "/etc/fleet/ca.pem",
 	}
 
 	var buf bytes.Buffer
@@ -155,6 +159,25 @@ func TestCLIConfigTOMLRoundTrip(t *testing.T) {
 	}
 	if decoded.APIKey != "k" {
 		t.Errorf("APIKey after round-trip = %q, want %q", decoded.APIKey, "k")
+	}
+	if !strings.Contains(encoded, `ca_file = "/etc/fleet/ca.pem"`) {
+		t.Errorf("TOML output should contain ca_file = \"/etc/fleet/ca.pem\", got:\n%s", encoded)
+	}
+	if decoded.CAFile != "/etc/fleet/ca.pem" {
+		t.Errorf("CAFile after round-trip = %q, want %q", decoded.CAFile, "/etc/fleet/ca.pem")
+	}
+
+	// The same through the file: SaveConfig then LoadConfig keeps ca_file.
+	dir := t.TempDir()
+	if err := SaveConfig(dir, &cfg); err != nil {
+		t.Fatalf("SaveConfig failed: %v", err)
+	}
+	loaded, err := LoadConfig(dir)
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if *loaded != cfg {
+		t.Errorf("config after SaveConfig and LoadConfig = %+v, want %+v", *loaded, cfg)
 	}
 }
 
@@ -993,5 +1016,80 @@ func TestPersistentPreRunE_PrefixedEnvVarsHonored(t *testing.T) {
 	}
 	if gotKey != "af-secret-key" {
 		t.Errorf("got key = %q, want %q", gotKey, "af-secret-key")
+	}
+}
+
+// TestCAFileSetting_ResolutionOrder verifies where a command of the command
+// tree takes the CA file from: the flag --ca-file, then the prefixed
+// environment variable, then ca_file in config.toml. The unprefixed CA_FILE
+// variable is never read, and a config.toml without the key means not set.
+//
+// Every path names a file that does not exist, and the endpoint is https, so
+// the resolved path shows in the error the command fails with; with no CA
+// file set the command runs.
+func TestCAFileSetting_ResolutionOrder(t *testing.T) {
+	const threeKeys = "endpoint_url = \"\"\nuser_id = \"\"\napi_key = \"\"\n"
+
+	tests := []struct {
+		name    string
+		flag    string
+		env     string
+		bareEnv string
+		config  string // the whole config.toml
+		want    string // the resolved path; "" for not set
+	}{
+		{name: "flag wins", flag: "f.pem", env: "e.pem", config: threeKeys + "ca_file = \"c.pem\"\n", want: "f.pem"},
+		{name: "environment variable over config", env: "e.pem", config: threeKeys + "ca_file = \"c.pem\"\n", want: "e.pem"},
+		{name: "config when nothing else is given", config: threeKeys + "ca_file = \"c.pem\"\n", want: "c.pem"},
+		{name: "an empty flag value is not given", flag: "", env: "e.pem", config: threeKeys, want: "e.pem"},
+		{name: "all three empty", config: threeKeys + "ca_file = \"\"\n", want: ""},
+		{name: "config.toml without the key", config: threeKeys, want: ""},
+		{name: "unprefixed variable is not read", bareEnv: "bare.pem", config: threeKeys, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configDir := setupCATestEnv(t)
+			writeTestFile(t, configDir, "config.toml", []byte(tt.config))
+			t.Setenv("CATEST_CA_FILE", tt.env)
+			t.Setenv("CA_FILE", tt.bareEnv)
+
+			ran := false
+			probe := &cobra.Command{
+				Use:         "probe",
+				Annotations: map[string]string{"auth": "api_key"},
+				RunE: func(*cobra.Command, []string) error {
+					ran = true
+					return nil
+				},
+			}
+			args := []string{"probe", "--endpoint-url", "https://127.0.0.1:1", "--api-key", "k"}
+			if tt.name == "an empty flag value is not given" {
+				args = append(args, "--ca-file", "")
+			} else if tt.flag != "" {
+				args = append(args, "--ca-file", tt.flag)
+			}
+
+			_, _, err := runCLITree(t, []*cobra.Command{probe}, args...)
+
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("with no CA file set the command failed: %v", err)
+				}
+				if !ran {
+					t.Error("with no CA file set the command did not run")
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("the command succeeded; want it to fail on the CA file %q", tt.want)
+			}
+			if wantPrefix := "cannot read CA file " + tt.want + ": "; !strings.HasPrefix(err.Error(), wantPrefix) {
+				t.Errorf("error = %q, want it to start with %q", err.Error(), wantPrefix)
+			}
+			if ran {
+				t.Error("the command ran although its CA file cannot be read")
+			}
+		})
 	}
 }

@@ -3,23 +3,251 @@
   "spec_id": "21",
   "spec_name": "cli_ca_file",
   "schema_version": 3,
-  "updated_at": "",
+  "updated_at": "2026-12-11T07:09:42Z",
   "tasks": [
     {
       "id": 1,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestCAFileSetting_ResolutionOrder",
+              "failed": {
+                "at": "2026-12-11T07:01:33Z",
+                "tree": "d2b1ac30b2fb3764270df10c53d2a1f7a3319d00"
+              },
+              "passed": {
+                "at": "2026-12-11T07:03:00Z",
+                "tree": "37c90d67d1e999234a00f9e540c74ca8c743e770"
+              }
+            },
+            {
+              "test": "./internal/cli:TestPersistentFlagsExist",
+              "failed": {
+                "at": "2026-12-11T07:01:33Z",
+                "tree": "d2b1ac30b2fb3764270df10c53d2a1f7a3319d00"
+              },
+              "passed": {
+                "at": "2026-12-11T07:03:00Z",
+                "tree": "37c90d67d1e999234a00f9e540c74ca8c743e770"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestBuildTrustPool_AddsEveryCAOfTheFileToTheBase",
+              "failed": {
+                "at": "2026-12-11T07:01:33Z",
+                "tree": "d2b1ac30b2fb3764270df10c53d2a1f7a3319d00"
+              },
+              "passed": {
+                "at": "2026-12-11T07:03:00Z",
+                "tree": "37c90d67d1e999234a00f9e540c74ca8c743e770"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestSmokeUnreadableCAFileFailsBeforeAnyConnection",
+              "failed": {
+                "at": "2026-12-11T07:01:33Z",
+                "tree": "d2b1ac30b2fb3764270df10c53d2a1f7a3319d00"
+              },
+              "passed": {
+                "at": "2026-12-11T07:03:00Z",
+                "tree": "37c90d67d1e999234a00f9e540c74ca8c743e770"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestSmokeCAFileWithoutCertificateFailsBeforeAnyConnection",
+              "failed": {
+                "at": "2026-12-11T07:01:33Z",
+                "tree": "d2b1ac30b2fb3764270df10c53d2a1f7a3319d00"
+              },
+              "passed": {
+                "at": "2026-12-11T07:03:00Z",
+                "tree": "37c90d67d1e999234a00f9e540c74ca8c743e770"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-2.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestSmokeCommandsTrustTheCAFile",
+              "failed": {
+                "at": "2026-12-11T07:04:00Z",
+                "tree": "7edeb95a01d644264d39af6e71721be95bf9e455"
+              },
+              "passed": {
+                "at": "2026-12-11T07:05:10Z",
+                "tree": "e12ed7b75cba54f8d509af39294f1758c4edcbd6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestSmokeUntrustedServerCertificateSendsNoRequest",
+              "failed": {
+                "at": "2026-12-11T07:04:00Z",
+                "tree": "7edeb95a01d644264d39af6e71721be95bf9e455"
+              },
+              "passed": {
+                "at": "2026-12-11T07:05:10Z",
+                "tree": "e12ed7b75cba54f8d509af39294f1758c4edcbd6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.2",
+          "no_red": "the criterion asks that nothing changes when no CA file is set; the client already sends over http with the system's authorities, so the test passes before the change and guards it afterwards",
+          "tests": [
+            {
+              "test": "./internal/cli:TestRootClient_WithoutCAFileSendsAsBefore",
+              "passed": {
+                "at": "2026-12-11T07:05:10Z",
+                "tree": "e12ed7b75cba54f8d509af39294f1758c4edcbd6"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-1.4",
+          "no_red": "task 1 already skips the CA file for an endpoint that is not https in the pre-run step, and login and version do not read the setting yet, so the test passes before this task; it guards the behaviour through tasks 2 and 3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestCAFileIgnoredForHTTPEndpoint",
+              "passed": {
+                "at": "2026-12-11T07:05:10Z",
+                "tree": "e12ed7b75cba54f8d509af39294f1758c4edcbd6"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-1.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_StoresTheCAFileInConfig",
+              "failed": {
+                "at": "2026-12-11T07:07:16Z",
+                "tree": "66811aaba0309ee07cc992617b16c9dc199a0a8e"
+              },
+              "passed": {
+                "at": "2026-12-11T07:08:18Z",
+                "tree": "8e56588e0e4ddbe7515754bb30486e1242abae74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-2.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_TrustsTheCAFile",
+              "failed": {
+                "at": "2026-12-11T07:07:16Z",
+                "tree": "66811aaba0309ee07cc992617b16c9dc199a0a8e"
+              },
+              "passed": {
+                "at": "2026-12-11T07:08:18Z",
+                "tree": "8e56588e0e4ddbe7515754bb30486e1242abae74"
+              }
+            },
+            {
+              "test": "./internal/cli:TestVersionCmd_TrustsTheCAFile",
+              "failed": {
+                "at": "2026-12-11T07:07:16Z",
+                "tree": "66811aaba0309ee07cc992617b16c9dc199a0a8e"
+              },
+              "passed": {
+                "at": "2026-12-11T07:08:18Z",
+                "tree": "8e56588e0e4ddbe7515754bb30486e1242abae74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_UnusableCAFileOrUntrustedServerFailsTheLogin",
+              "failed": {
+                "at": "2026-12-11T07:07:16Z",
+                "tree": "66811aaba0309ee07cc992617b16c9dc199a0a8e"
+              },
+              "passed": {
+                "at": "2026-12-11T07:08:18Z",
+                "tree": "8e56588e0e4ddbe7515754bb30486e1242abae74"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/cli:TestVersionCmd_CAFileOrCertificateFaultIsAWarning",
+              "failed": {
+                "at": "2026-12-11T07:07:16Z",
+                "tree": "66811aaba0309ee07cc992617b16c9dc199a0a8e"
+              },
+              "passed": {
+                "at": "2026-12-11T07:08:18Z",
+                "tree": "8e56588e0e4ddbe7515754bb30486e1242abae74"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestSmokeLoginBehindPrivateCAThenCommandsWithoutNamingIt",
+              "passed": {
+                "at": "2026-12-11T07:09:42Z",
+                "tree": "7ed9d485a731614815b158068c0762d7e5dd0efe"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

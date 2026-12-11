@@ -10,18 +10,22 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// CLIConfig represents the three-field TOML config file.
+// CLIConfig represents the TOML config file.
 type CLIConfig struct {
 	EndpointURL string `toml:"endpoint_url"`
 	UserID      string `toml:"user_id"`
 	APIKey      string `toml:"api_key"`
+	// CAFile is the path of a PEM file of CA certificates to trust in
+	// addition to the system's. Empty, or absent from the file, means none.
+	CAFile string `toml:"ca_file"`
 }
 
 // configTemplate is the hard-coded template for initial config.toml,
-// ensuring all three keys appear in the file regardless of TOML encoder behavior.
+// ensuring all keys appear in the file regardless of TOML encoder behavior.
 const configTemplate = `endpoint_url = ""
 user_id = ""
 api_key = ""
+ca_file = ""
 `
 
 // InitConfig creates the config directory and initial config.toml if they
@@ -183,6 +187,21 @@ func ResolveField(fieldName, flagName, flagValue string, flagChanged bool, envVa
 	return "", nil
 }
 
+// resolveCAFile resolves the optional CA file setting: the flag --ca-file
+// when it was given and is non-empty, else the prefixed environment variable
+// (such as AK_CA_FILE), else ca_file of config.toml. It returns "" when none
+// is set. Unlike the older settings it has no unprefixed environment
+// variable.
+func resolveCAFile(flagValue string, flagChanged bool, configValue string) string {
+	if flagChanged && flagValue != "" {
+		return flagValue
+	}
+	if envVal := os.Getenv(PrefixedEnvVar("CA_FILE")); envVal != "" {
+		return envVal
+	}
+	return configValue
+}
+
 // ResolveEndpointURL is a package-level helper for auth-exempt commands
 // that need to optionally resolve endpoint_url without going through
 // PersistentPreRunE. It reads the persistent --endpoint-url flag from
@@ -205,4 +224,39 @@ func ResolveEndpointURL(cmd *cobra.Command) string {
 	// Resolve with required: false — returns ("", nil) when all sources are empty.
 	val, _ := ResolveField("endpoint_url", "--endpoint-url", flagValue, flagChanged, PrefixedEnvVar("ENDPOINT_URL"), configValue, false)
 	return val
+}
+
+// ResolveCAFile is the counterpart of ResolveEndpointURL for the CA file
+// setting, for auth-exempt commands that do not go through
+// PersistentPreRunE. It reads the persistent --ca-file flag, the prefixed
+// environment variable and config.toml, and returns "" when no CA file is
+// set.
+func ResolveCAFile(cmd *cobra.Command) string {
+	flags := cmd.Root().PersistentFlags()
+
+	flagValue, _ := flags.GetString("ca-file")
+	flagChanged := flags.Changed("ca-file")
+
+	var configValue string
+	if configDir, err := ConfigDir(); err == nil {
+		if cfg, err := LoadConfig(configDir); err == nil && cfg != nil {
+			configValue = cfg.CAFile
+		}
+	}
+
+	return resolveCAFile(flagValue, flagChanged, configValue)
+}
+
+// absoluteCAFile returns the form of the CA file setting that login stores:
+// an absolute path, so that later commands find the file from any working
+// directory, or "" when no CA file is set.
+func absoluteCAFile(caFile string) string {
+	if caFile == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(caFile)
+	if err != nil {
+		return caFile
+	}
+	return abs
 }

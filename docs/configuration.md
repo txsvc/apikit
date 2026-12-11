@@ -4,6 +4,15 @@ apikit uses a TOML configuration file to control server behavior, database
 location, logging, and OAuth provider setup. Every field has a sensible default,
 so the server runs out of the box with no configuration file at all.
 
+This file configures the server. The settings of the CLI (`akc`, or a CLI
+built on apikit's command tree) live in a file of their own,
+`$HOME/.<prefix>/config.toml`, with the keys `endpoint_url`, `user_id`,
+`api_key` and `ca_file`. `ca_file` names a PEM file of CA certificates the CLI
+trusts in addition to the system's, for a server behind a private certificate
+authority; it can also be given as `--ca-file` or `<PREFIX>_CA_FILE`. See
+[cli.md](cli.md#configuration). The server itself listens on plain HTTP; put
+TLS in front of it with a proxy.
+
 ## File Location
 
 The configuration loader resolves the path to `config.toml` using the following
