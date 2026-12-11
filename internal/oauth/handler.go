@@ -111,6 +111,9 @@ func handleCallback(registry *Registry, database *db.DB, externalURL string, aft
 
 		// Retrieve user info from the identity provider.
 		userInfo, err := provider.UserInfo(ctx, accessToken)
+		if errors.Is(err, ErrEmailNotVerified) {
+			return oauthError(c, http.StatusBadGateway, "email not verified by provider")
+		}
 		if err != nil {
 			return oauthError(c, http.StatusBadGateway, "failed to retrieve user info from provider")
 		}

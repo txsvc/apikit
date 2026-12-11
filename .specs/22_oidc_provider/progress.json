@@ -3,7 +3,7 @@
   "spec_id": "22",
   "spec_name": "oidc_provider",
   "schema_version": 3,
-  "updated_at": "2026-12-11T08:47:49Z",
+  "updated_at": "2026-12-11T08:50:51Z",
   "tasks": [
     {
       "id": 1,
@@ -135,7 +135,121 @@
     },
     {
       "id": 2,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-3.1",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_AuthorizeURLCarriesTheFlowParameters",
+              "failed": {
+                "at": "2026-12-11T08:49:19Z",
+                "tree": "75acf5ebab0d67d7fea9c3b3f26ce0bcd9474141"
+              },
+              "passed": {
+                "at": "2026-12-11T08:50:50Z",
+                "tree": "8f3fa7457935c402440be15cac7ff0c87766fc7b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.2",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_CallbackLogsThePersonIn",
+              "failed": {
+                "at": "2026-12-11T08:49:19Z",
+                "tree": "75acf5ebab0d67d7fea9c3b3f26ce0bcd9474141"
+              },
+              "passed": {
+                "at": "2026-12-11T08:50:50Z",
+                "tree": "8f3fa7457935c402440be15cac7ff0c87766fc7b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.3",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_UsernameComesFromTheClaims",
+              "failed": {
+                "at": "2026-12-11T08:49:19Z",
+                "tree": "75acf5ebab0d67d7fea9c3b3f26ce0bcd9474141"
+              },
+              "passed": {
+                "at": "2026-12-11T08:50:50Z",
+                "tree": "8f3fa7457935c402440be15cac7ff0c87766fc7b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.4",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_RefusedLoginsCreateNoUser",
+              "failed": {
+                "at": "2026-12-11T08:49:19Z",
+                "tree": "75acf5ebab0d67d7fea9c3b3f26ce0bcd9474141"
+              },
+              "passed": {
+                "at": "2026-12-11T08:50:50Z",
+                "tree": "8f3fa7457935c402440be15cac7ff0c87766fc7b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.5",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_RefusedLoginsCreateNoUser",
+              "failed": {
+                "at": "2026-12-11T08:49:19Z",
+                "tree": "75acf5ebab0d67d7fea9c3b3f26ce0bcd9474141"
+              },
+              "passed": {
+                "at": "2026-12-11T08:50:50Z",
+                "tree": "8f3fa7457935c402440be15cac7ff0c87766fc7b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.6",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_RefusedLoginsCreateNoUser",
+              "failed": {
+                "at": "2026-12-11T08:49:19Z",
+                "tree": "75acf5ebab0d67d7fea9c3b3f26ce0bcd9474141"
+              },
+              "passed": {
+                "at": "2026-12-11T08:50:50Z",
+                "tree": "8f3fa7457935c402440be15cac7ff0c87766fc7b"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-3.7",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestOIDC_UnverifiedEmailIsAcceptedWhenNotRequired",
+              "failed": {
+                "at": "2026-12-11T08:49:19Z",
+                "tree": "75acf5ebab0d67d7fea9c3b3f26ce0bcd9474141"
+              },
+              "passed": {
+                "at": "2026-12-11T08:50:50Z",
+                "tree": "8f3fa7457935c402440be15cac7ff0c87766fc7b"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 3,

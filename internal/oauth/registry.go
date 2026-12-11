@@ -74,11 +74,21 @@ type OAuthConfig struct {
 }
 
 // BuildRegistryFromConfig creates a Registry from the given OAuth provider
-// configurations and shared HTTP client. It returns an error for unknown
-// provider names.
+// configurations and shared HTTP client. An entry of type "oidc" gives an
+// OIDCProvider under the entry's name; without a type the name picks the
+// built-in provider. It returns an error for unknown provider names.
 func BuildRegistryFromConfig(providers []ProviderConfig, client *http.Client) (*Registry, error) {
 	registry := NewRegistry()
 	for _, pc := range providers {
+		if pc.Type == providerTypeOIDC {
+			if pc.AuthorizeURL == "" || pc.TokenURL == "" || pc.UserinfoURL == "" {
+				return nil, fmt.Errorf("provider %s: authorize_url, token_url and userinfo_url are required", pc.Name)
+			}
+			if err := registry.Register(NewOIDCProvider(pc, client)); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		switch pc.Name {
 		case "github":
 			p := NewGitHubProvider(
