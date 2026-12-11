@@ -449,6 +449,33 @@ class Client:
         )
         return [PAT.from_dict(t) for t in resp.json()]
 
+    def create_user_token(
+        self,
+        user_id: str,
+        *,
+        name: str,
+        permissions: list[str],
+        expires: int = 90,
+    ) -> PATWithSecret:
+        """POST /users/{user_id}/tokens - Create a PAT for a local user (admin).
+
+        The user, named by id, username or email, must be a local user:
+        one created without an OAuth identity. For any other user the
+        server answers 409 and ``ConflictError`` is raised. The returned
+        object holds the plaintext token, which is not shown again.
+        """
+        from apikit.models import CreateTokenRequest
+
+        body = CreateTokenRequest(
+            name=name,
+            permissions=permissions,
+            expires=expires,
+        ).to_dict()
+        resp = self._request(
+            "POST", f"/users/{user_id}/tokens", json=body
+        )
+        return PATWithSecret.from_dict(resp.json())
+
     def revoke_user_token(
         self, user_id: str, token_id: str
     ) -> None:

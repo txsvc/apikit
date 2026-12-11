@@ -3,7 +3,7 @@
   "spec_id": "19",
   "spec_name": "local_user_tokens",
   "schema_version": 3,
-  "updated_at": "2026-12-11T06:06:31Z",
+  "updated_at": "2026-12-11T06:08:38Z",
   "tasks": [
     {
       "id": 1,
@@ -307,7 +307,42 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-4.3",
+          "no_red": "the covering tests are pytest tests, which speca cannot run here: the three test_create_user_token_* tests of TestUserTokenManagement in packages/sdk-python/tests/test_admin_endpoints.py. Run by hand before the change, all three failed with AttributeError: 'Client' object has no attribute 'create_user_token'. The Go test named is the nearest runnable one",
+          "tests": [
+            {
+              "test": "./api:TestOpenAPIAdminCreateUserToken",
+              "failed": {
+                "at": "2026-12-11T06:07:54Z",
+                "tree": "45edfb5679411f69c2ff749486620127d8c1fc7a"
+              },
+              "passed": {
+                "at": "2026-12-11T06:08:38Z",
+                "tree": "9d80943302c74ae043125fd26553f3f6d13f6178"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.4",
+          "tests": [
+            {
+              "test": "./api:TestOpenAPIAdminCreateUserToken",
+              "failed": {
+                "at": "2026-12-11T06:07:54Z",
+                "tree": "45edfb5679411f69c2ff749486620127d8c1fc7a"
+              },
+              "passed": {
+                "at": "2026-12-11T06:08:38Z",
+                "tree": "9d80943302c74ae043125fd26553f3f6d13f6178"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,

@@ -340,6 +340,40 @@ components:
           format: date-time
           description: Timestamp when the PAT was revoked (RFC 3339, UTC). Null if not revoked.
 
+    CreatePatRequest:
+      description: >-
+        The body of a personal access token's creation, taken by
+        POST /user/tokens and POST /users/{id}/tokens.
+      type: object
+      required:
+        - name
+        - permissions
+      properties:
+        name:
+          type: string
+          description: Human-readable label for the PAT.
+        permissions:
+          type: array
+          items:
+            type: string
+            pattern: '^[a-z_]+:[a-z_]+$'
+            description: >-
+              Permission string in resource_type:action format.
+          description: Array of permission strings to grant.
+        expires:
+          type: integer
+          enum:
+            - 0
+            - 30
+            - 60
+            - 90
+          default: 90
+          description: >-
+            Expiry in days for the PAT. 0 means no expiry (permanent);
+            expires_at will be null. 30, 60, or 90 means the token
+            expires exactly 24h × N days from creation. Default is 90
+            days.
+
     Pat:
       type: object
       description: PAT object returned at creation, including the plaintext secret.
@@ -925,35 +959,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required:
-                - name
-                - permissions
-              properties:
-                name:
-                  type: string
-                  description: Human-readable label for the PAT.
-                permissions:
-                  type: array
-                  items:
-                    type: string
-                    pattern: '^[a-z_]+:[a-z_]+$'
-                    description: >-
-                      Permission string in resource_type:action format.
-                  description: Array of permission strings to grant.
-                expires:
-                  type: integer
-                  enum:
-                    - 0
-                    - 30
-                    - 60
-                    - 90
-                  default: 90
-                  description: >-
-                    Expiry in days for the PAT. 0 means no expiry (permanent);
-                    expires_at will be null. 30, 60, or 90 means the token
-                    expires exactly 24h × N days from creation. Default is 90
-                    days.
+              $ref: '#/components/schemas/CreatePatRequest'
       responses:
         '201':
           description: PAT created successfully.
@@ -1564,6 +1570,109 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+
+    post:
+      operationId: createUserToken_admin
+      summary: Create a PAT for a local user (admin)
+      description: >-
+        Create a personal access token for a local user, which has no
+        credential of its own to create one with. Admin only: the admin token
+        or the API key of a user with role=admin; a PAT is refused whatever
+        permissions it carries. The user must be a local user (provider
+        "local"); a user who has an OAuth identity creates their own tokens
+        with POST /user/tokens. Any registered permission may be granted. The
+        response holds the plaintext token, which is shown once and cannot be
+        retrieved later. The token acts as its user and is never admin-level.
+        The refusals are decided in this order: 403, 404, 409 for a user who
+        is not a local user, 409 for a blocked user, then 400 for the body.
+        Request body must use Content-Type: application/json or receive 415.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: UUID, username, or email address of the local user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePatRequest'
+      responses:
+        '201':
+          description: PAT created successfully. The token is shown only here.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pat'
+        '400':
+          description: >-
+            The body is refused, with the message POST /user/tokens gives:
+            "invalid request body", "name is required", "name must be 255
+            characters or fewer", "permissions are required", "invalid
+            permission format: <permission>", "unknown permission:
+            <permission>" or "expires must be 0, 30, 60, or 90".
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            The caller is not admin-level: "forbidden".
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: >-
+            No user has this id, username or email: "user not found".
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            The user is not a local user: "tokens can be created only for
+            local users". Or the local user is blocked: "user is blocked".
+            No token is created.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
 
   /users/{id}/tokens/{token_id}:
     delete:
