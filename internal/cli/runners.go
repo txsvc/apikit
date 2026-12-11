@@ -49,4 +49,5 @@ type KeysRunner struct {
 type TokensRunner struct {
 	ListUserTokens  func(ctx context.Context, userID string) (any, error)
 	RevokeUserToken func(ctx context.Context, userID, tokenID string) error
+	CreateUserToken func(ctx context.Context, userID, name string, permissions []string, expires int) (any, error)
 }

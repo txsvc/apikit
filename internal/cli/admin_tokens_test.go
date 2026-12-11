@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,14 +21,17 @@ import (
 type adminTokensClient interface {
 	ListUserTokens(ctx context.Context, userID string) ([]*apikit.PAT, error)
 	RevokeUserToken(ctx context.Context, userID, tokenID string) error
+	CreateUserToken(ctx context.Context, userID string, req *apikit.CreateTokenRequest) (*apikit.PATFull, error)
 }
 
 // mockAdminTokensClient implements adminTokensClient for testing.
 type mockAdminTokensClient struct {
 	// Return values
-	listTokensResult []*apikit.PAT
-	listTokensErr    error
-	revokeTokenErr   error
+	listTokensResult  []*apikit.PAT
+	listTokensErr     error
+	revokeTokenErr    error
+	createTokenResult *apikit.PATFull
+	createTokenErr    error
 
 	// Call tracking
 	listTokensCalled  bool
@@ -35,6 +39,9 @@ type mockAdminTokensClient struct {
 	revokeTokenCalled bool
 	revokeTokenUserID string
 	revokeTokenID     string
+	createTokenCalled bool
+	createTokenUserID string
+	createTokenReq    *apikit.CreateTokenRequest
 
 	// Context tracking
 	capturedCtx context.Context
@@ -55,6 +62,14 @@ func (m *mockAdminTokensClient) RevokeUserToken(ctx context.Context, userID, tok
 	return m.revokeTokenErr
 }
 
+func (m *mockAdminTokensClient) CreateUserToken(ctx context.Context, userID string, req *apikit.CreateTokenRequest) (*apikit.PATFull, error) {
+	m.capturedCtx = ctx
+	m.createTokenCalled = true
+	m.createTokenUserID = userID
+	m.createTokenReq = req
+	return m.createTokenResult, m.createTokenErr
+}
+
 // makeTokensRunner creates a TokensRunner that wraps a mockAdminTokensClient,
 // bridging the typed mock interface to the any-typed function values used
 // by the production code (which cannot import apikit due to import cycles).
@@ -65,6 +80,17 @@ func makeTokensRunner(mock *mockAdminTokensClient) *cli.TokensRunner {
 		},
 		RevokeUserToken: func(ctx context.Context, userID, tokenID string) error {
 			return mock.RevokeUserToken(ctx, userID, tokenID)
+		},
+		CreateUserToken: func(ctx context.Context, userID, name string, permissions []string, expires int) (any, error) {
+			result, err := mock.CreateUserToken(ctx, userID, &apikit.CreateTokenRequest{
+				Name:        name,
+				Permissions: permissions,
+				Expires:     &expires,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return result, nil
 		},
 	}
 }
@@ -294,6 +320,238 @@ func TestAdminTokensRevokeAgentInterface(t *testing.T) {
 	}
 	if annotations["auth"] != "admin" {
 		t.Errorf("auth annotation = %q, want %q", annotations["auth"], "admin")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// akc admin tokens create <user> --name --permissions [--expires]
+// ---------------------------------------------------------------------------
+
+// TestAdminTokensCreateCommand verifies that the command hands the user, the
+// name, the permissions split on commas and trimmed, and the expiry (90 when
+// the flag is absent) to the runner, and prints the full token object the
+// server returned, the plaintext token included.
+func TestAdminTokensCreateCommand(t *testing.T) {
+	tests := []struct {
+		name        string
+		extraArgs   []string
+		wantExpires int
+	}{
+		{name: "expires absent", wantExpires: 90},
+		{name: "expires 0", extraArgs: []string{"--expires", "0"}, wantExpires: 0},
+		{name: "expires 30", extraArgs: []string{"--expires", "30"}, wantExpires: 30},
+		{name: "expires 60", extraArgs: []string{"--expires", "60"}, wantExpires: 60},
+		{name: "expires 90", extraArgs: []string{"--expires", "90"}, wantExpires: 90},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := &mockAdminTokensClient{
+				createTokenResult: &apikit.PATFull{
+					Token:       "ak_pat_t1_secret",
+					TokenID:     "t1",
+					Name:        "ci",
+					Permissions: []string{"users:read", "widgets:read"},
+				},
+			}
+
+			args := append([]string{"tokens", "create", "agent-1", "--name", "ci",
+				"--permissions", "users:read, widgets:read"}, tt.extraArgs...)
+			stdout, err := executeAdminCmdWithClient(makeTokensRunner(mock), args...)
+
+			if err != nil {
+				t.Fatalf("expected nil error, got: %v (stdout=%q)", err, stdout)
+			}
+			if code := cli.ExitCode(err); code != 0 {
+				t.Errorf("exit code = %d, want 0", code)
+			}
+			if !mock.createTokenCalled {
+				t.Fatal("CreateUserToken was not called")
+			}
+			if mock.createTokenUserID != "agent-1" {
+				t.Errorf("captured user = %q, want %q", mock.createTokenUserID, "agent-1")
+			}
+			req := mock.createTokenReq
+			if req.Name != "ci" {
+				t.Errorf("captured name = %q, want %q", req.Name, "ci")
+			}
+			if !slices.Equal(req.Permissions, []string{"users:read", "widgets:read"}) {
+				t.Errorf("captured permissions = %v, want [users:read widgets:read]", req.Permissions)
+			}
+			if req.Expires == nil || *req.Expires != tt.wantExpires {
+				t.Errorf("captured expires = %v, want %d", req.Expires, tt.wantExpires)
+			}
+
+			var printed apikit.PATFull
+			if err := json.Unmarshal([]byte(stdout), &printed); err != nil {
+				t.Fatalf("stdout is not the token object: %v (stdout=%q)", err, stdout)
+			}
+			if printed.Token != "ak_pat_t1_secret" || printed.TokenID != "t1" {
+				t.Errorf("printed token %q with id %q, want the returned token", printed.Token, printed.TokenID)
+			}
+			if !strings.Contains(stdout, "\n  \"token\"") {
+				t.Errorf("stdout is not indented JSON: %q", stdout)
+			}
+		})
+	}
+}
+
+// assertTokenCreateRefused checks that akc admin tokens create refused the
+// command itself: exit code 2, the error envelope with code 0 and the
+// message, and nothing sent.
+func assertTokenCreateRefused(t *testing.T, mock *mockAdminTokensClient, stdout string, err error, wantMsg string) {
+	t.Helper()
+
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if code := cli.ExitCode(err); code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if mock.createTokenCalled {
+		t.Error("CreateUserToken was called")
+	}
+	if stdout == "" {
+		t.Fatal("stdout is empty; expected JSON error envelope")
+	}
+	env := parseErrorEnvelope(t, stdout)
+	if env.Error.Code != 0 {
+		t.Errorf("error.code = %d, want 0", env.Error.Code)
+	}
+	if env.Error.Message != wantMsg {
+		t.Errorf("error.message = %q, want %q", env.Error.Message, wantMsg)
+	}
+}
+
+// TestAdminTokensCreateMissingArgs verifies that the command is refused
+// without the user argument, without --name and without --permissions.
+func TestAdminTokensCreateMissingArgs(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantMsg string
+	}{
+		{
+			name:    "no user",
+			args:    []string{"tokens", "create", "--name", "ci", "--permissions", "users:read"},
+			wantMsg: "missing required argument: user_id",
+		},
+		{
+			name:    "no --name",
+			args:    []string{"tokens", "create", "agent-1", "--permissions", "users:read"},
+			wantMsg: "missing required flag: --name",
+		},
+		{
+			name:    "no --permissions",
+			args:    []string{"tokens", "create", "agent-1", "--name", "ci"},
+			wantMsg: "missing required flag: --permissions",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := &mockAdminTokensClient{}
+			stdout, err := executeAdminCmdWithClient(makeTokensRunner(mock), tt.args...)
+			assertTokenCreateRefused(t, mock, stdout, err, tt.wantMsg)
+		})
+	}
+}
+
+// TestAdminTokensCreateInvalidFlags verifies that a --permissions value with
+// no entry and an --expires outside 0, 30, 60 and 90 are refused before
+// anything is sent.
+func TestAdminTokensCreateInvalidFlags(t *testing.T) {
+	tests := []struct {
+		name    string
+		flags   []string
+		wantMsg string
+	}{
+		{
+			name:    "permissions without an entry",
+			flags:   []string{"--permissions", " , "},
+			wantMsg: "--permissions must not be empty",
+		},
+		{
+			name:    "expires 45",
+			flags:   []string{"--permissions", "users:read", "--expires", "45"},
+			wantMsg: "--expires must be 0, 30, 60, or 90",
+		},
+		{
+			name:    "expires -1",
+			flags:   []string{"--permissions", "users:read", "--expires", "-1"},
+			wantMsg: "--expires must be 0, 30, 60, or 90",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := &mockAdminTokensClient{}
+			args := append([]string{"tokens", "create", "agent-1", "--name", "ci"}, tt.flags...)
+			stdout, err := executeAdminCmdWithClient(makeTokensRunner(mock), args...)
+			assertTokenCreateRefused(t, mock, stdout, err, tt.wantMsg)
+		})
+	}
+}
+
+// TestAdminTokensCreateServerRefusal verifies that a refusal by the server is
+// printed as the error envelope with the HTTP status and the server's
+// message, with exit code 1 and no token.
+func TestAdminTokensCreateServerRefusal(t *testing.T) {
+	tests := []struct {
+		code    int
+		message string
+	}{
+		{409, "tokens can be created only for local users"},
+		{404, "user not found"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.message, func(t *testing.T) {
+			mock := &mockAdminTokensClient{
+				createTokenErr: &apikit.APIError{Code: tt.code, Message: tt.message},
+			}
+
+			stdout, err := executeAdminCmdWithClient(makeTokensRunner(mock),
+				"tokens", "create", "octocat", "--name", "ci", "--permissions", "users:read")
+
+			if !mock.createTokenCalled {
+				t.Fatal("CreateUserToken was not called")
+			}
+			if code := cli.ExitCode(err); code != 1 {
+				t.Errorf("exit code = %d, want 1 (err: %v)", code, err)
+			}
+			env := parseErrorEnvelope(t, stdout)
+			if env.Error.Code != tt.code {
+				t.Errorf("error.code = %d, want %d", env.Error.Code, tt.code)
+			}
+			if env.Error.Message != tt.message {
+				t.Errorf("error.message = %q, want %q", env.Error.Message, tt.message)
+			}
+			if strings.Contains(stdout, `"token"`) {
+				t.Errorf("stdout holds a token: %q", stdout)
+			}
+		})
+	}
+}
+
+// TestAdminTokensCreateAgentInterface verifies the annotations the agent
+// interface reads: method POST, path /users/:id/tokens, auth admin.
+func TestAdminTokensCreateAgentInterface(t *testing.T) {
+	cmd := cli.NewAdminCmd()
+
+	createCmd, _, err := cmd.Find([]string{"tokens", "create"})
+	if err != nil {
+		t.Fatalf("failed to find 'tokens create' command: %v", err)
+	}
+	if createCmd.Name() != "create" {
+		t.Fatalf("found command %q, want %q", createCmd.Name(), "create")
+	}
+
+	want := map[string]string{"method": "POST", "path": "/users/:id/tokens", "auth": "admin"}
+	for key, value := range want {
+		if got := createCmd.Annotations[key]; got != value {
+			t.Errorf("%s annotation = %q, want %q", key, got, value)
+		}
 	}
 }
 

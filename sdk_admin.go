@@ -107,6 +107,22 @@ func (c *Client) ListUserTokens(ctx context.Context, userID string) ([]*PAT, err
 	return doList[PAT](c, ctx, c.apiURL("/users/"+userID+"/tokens"))
 }
 
+// CreateUserToken calls POST /users/:userID/tokens to create a personal
+// access token for a local user (admin). The userID parameter accepts a UUID,
+// username, or email address.
+//
+// The user must be a local user, one created without an OAuth identity: for
+// any other user the server answers 409, because such a user creates their
+// own tokens with CreateToken. The returned PATFull holds the plaintext
+// token, which the server returns this once and does not show again.
+func (c *Client) CreateUserToken(ctx context.Context, userID string, req *CreateTokenRequest) (*PATFull, error) {
+	resp, err := doJSON[PATFull](c, ctx, "POST", c.apiURL("/users/"+userID+"/tokens"), req)
+	if err != nil {
+		return nil, err
+	}
+	return &resp.Data, nil
+}
+
 // RevokeUserToken calls DELETE /users/:userID/tokens/:tokenID to revoke a
 // user's PAT (admin). The userID parameter accepts a UUID, username, or email address.
 func (c *Client) RevokeUserToken(ctx context.Context, userID, tokenID string) error {
