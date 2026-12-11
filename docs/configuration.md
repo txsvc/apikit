@@ -120,19 +120,46 @@ library (logrus) accepts it. Use `"warn"` instead.
 ### `[[oauth.providers]]`
 
 OAuth identity provider configuration. Each entry in this TOML array of tables
-defines one OAuth provider. Zero or more providers may be configured.
+defines one provider people can log in through. Zero or more providers may be
+configured, of three kinds side by side:
+
+| Kind | Entry | Endpoints |
+|------|-------|-----------|
+| GitHub | `name = "github"`, no `type` | Built in; each can be overridden |
+| Google | `name = "google"`, no `type` | Built in; each can be overridden |
+| OpenID Connect | `type = "oidc"` and a name of your choice | Read from the provider's discovery document at `issuer`, or written out |
+
+An OpenID Connect entry reaches any provider that speaks OpenID Connect, such
+as a Keycloak realm. Several may be configured, each under its own name.
 
 | Key | Type | TOML key | Required | Description |
 |-----|------|----------|----------|-------------|
-| Name | string | `name` | Yes | Provider identifier (e.g. `"github"`). Must be unique across all entries. Stored in the `users.provider` database column. The name `"local"` is reserved for users without an OAuth identity: a configuration that uses it does not load, and the server does not start. |
-| ClientID | string | `client_id` | Yes | OAuth application client ID. |
-| ClientSecret | string | `client_secret` | Yes | OAuth application client secret. |
-| AuthorizeURL | string | `authorize_url` | No | OAuth authorization endpoint URL. When empty, the provider implementation uses its built-in default (e.g. `https://github.com/login/oauth/authorize` for GitHub). |
-| TokenURL | string | `token_url` | No | OAuth token exchange endpoint URL. When empty, the provider default is used. |
-| UserinfoURL | string | `userinfo_url` | No | User info endpoint URL. When empty, the provider default is used. |
+| Type | string | `type` | No | `"oidc"` for an OpenID Connect provider. Left out, `name` picks the built-in provider. No other value is accepted. |
+| Name | string | `name` | Yes | Provider identifier. Must be unique across all entries. Stored in the `users.provider` database column and typed as `akc login --provider <name>`. Without `type` it must be `"github"` or `"google"`. With `type = "oidc"` it is your choice, under the name rule below. The name `"local"` is reserved for users without an OAuth identity. |
+| ClientID | string | `client_id` | Yes | OAuth client ID. |
+| ClientSecret | string | `client_secret` | Yes | OAuth client secret. |
+| Issuer | string | `issuer` | `oidc`: see below | The provider's issuer URL; for Keycloak, `https://<host>/realms/<realm>`. The endpoints the entry does not write are read from `<issuer>/.well-known/openid-configuration`. Only allowed with `type = "oidc"`. |
+| AuthorizeURL | string | `authorize_url` | No | Authorization endpoint URL. Empty: the built-in default (`github`, `google`) or the discovered endpoint (`oidc`). |
+| TokenURL | string | `token_url` | No | Token endpoint URL. Empty: as for `authorize_url`. |
+| UserinfoURL | string | `userinfo_url` | No | Userinfo endpoint URL. Empty: as for `authorize_url`. |
+| RequireVerifiedEmail | boolean | `require_verified_email` | No | `oidc` only, default `true`: a login is refused unless the provider reports the email as verified. Set `false` for a provider that does not verify emails or does not report it. Only allowed with `type = "oidc"`. |
 
-Currently, the only supported provider name is `"github"`. Specifying any other
-name causes a startup error from the provider registry.
+An `oidc` entry needs `issuer`, or all three of `authorize_url`, `token_url`
+and `userinfo_url`, or both. With both, a written URL wins over the discovered
+one; with all three written, the discovery document is never read.
+
+```toml
+[[oauth.providers]]
+type = "oidc"
+name = "keycloak"
+issuer = "https://sso.example.com/realms/fleet"
+client_id = "fleet-cli"
+client_secret = "${KEYCLOAK_CLIENT_SECRET}"
+```
+
+See [Authentication](authentication.md#openid-connect-providers) for what the
+server reads from the provider, what happens while the provider cannot be
+reached, and how to set up the client at Keycloak.
 
 ## Example config.toml
 
@@ -157,6 +184,13 @@ client_secret = "your-github-client-secret"
 authorize_url = ""   # empty = use GitHub default
 token_url = ""       # empty = use GitHub default
 userinfo_url = ""    # empty = use GitHub default
+
+[[oauth.providers]]
+type = "oidc"
+name = "keycloak"
+issuer = "https://sso.example.com/realms/fleet"
+client_id = "fleet-cli"
+client_secret = "${KEYCLOAK_CLIENT_SECRET}"
 ```
 
 ## Defaults
@@ -220,20 +254,43 @@ Examples of rejected values: `"0MB"` (zero not allowed), `"1 MB"` (space),
 ### OAuth provider requirements
 
 When one or more `[[oauth.providers]]` entries are present, each entry is
-validated:
+validated when the configuration is loaded. A configuration with a faulty entry
+does not load, so the server does not start. Every message names the entry and
+the key, as in `oauth.providers[1] (keycloak): issuer must be an https URL, ...`.
 
-- `name` must be non-empty.
-- `client_id` must be non-empty.
-- `client_secret` must be non-empty.
-- `name` must be unique across all provider entries. Duplicate names produce a
-  validation error.
+For every entry:
 
-The `authorize_url`, `token_url`, and `userinfo_url` fields are optional. When
-left empty, the concrete provider implementation substitutes its built-in
-defaults. For the GitHub provider, the defaults are:
+- `name`, `client_id` and `client_secret` must be non-empty.
+- `name` must not be `local`.
+- `name` must be unique across all provider entries.
+- `type` must be `oidc` or left out.
 
-| Field | Default URL |
-|-------|-------------|
-| `authorize_url` | `https://github.com/login/oauth/authorize` |
-| `token_url` | `https://github.com/login/oauth/access_token` |
-| `userinfo_url` | `https://api.github.com/user` |
+For an entry without `type`:
+
+- `name` must be `github` or `google`; any other name is refused with
+  `unknown provider: <name>`.
+- `issuer` and `require_verified_email` must not be set.
+- `authorize_url`, `token_url` and `userinfo_url` are optional and not checked.
+
+For an entry with `type = "oidc"`:
+
+- `name` must be 1 to 32 characters of `a-z`, `0-9`, `-` and `_`, start with a
+  letter, and must not be `github` or `google`.
+- `issuer`, or all three of `authorize_url`, `token_url` and `userinfo_url`,
+  must be set.
+- `issuer` and every URL that is set must be an absolute URL over `https`.
+  `http` is accepted only when the host is `localhost` or `127.0.0.1`, for
+  development.
+
+That the provider at `issuer` answers is not checked when the configuration is
+loaded: a server whose provider is down still starts. See
+[Authentication](authentication.md#when-the-provider-cannot-be-reached).
+
+When the URLs of a `github` or `google` entry are left empty, the provider
+uses its built-in defaults:
+
+| Field | `github` | `google` |
+|-------|----------|----------|
+| `authorize_url` | `https://github.com/login/oauth/authorize` | `https://accounts.google.com/o/oauth2/v2/auth` |
+| `token_url` | `https://github.com/login/oauth/access_token` | `https://oauth2.googleapis.com/token` |
+| `userinfo_url` | `https://api.github.com/user` | `https://www.googleapis.com/oauth2/v3/userinfo` |

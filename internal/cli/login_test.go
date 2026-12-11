@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -2133,5 +2134,193 @@ func TestLogin_UnusableCAFileOrUntrustedServerFailsTheLogin(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The choice of the provider
+// ---------------------------------------------------------------------------
+
+// providerChoiceServer plays a server that lists the given providers and
+// answers the code exchange with the key "ak_new_secret". It records the
+// provider each exchange named.
+type providerChoiceServer struct {
+	*httptest.Server
+	mu        sync.Mutex
+	exchanged []string
+}
+
+func newProviderChoiceServer(t *testing.T, listed []string) *providerChoiceServer {
+	t.Helper()
+	s := &providerChoiceServer{}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/auth/providers" && r.Method == http.MethodGet:
+			entries := []map[string]string{}
+			for _, name := range listed {
+				entries = append(entries, map[string]string{
+					"name":          name,
+					"authorize_url": "https://idp.example.com/" + name + "/authorize?client_id=abc",
+				})
+			}
+			_ = json.NewEncoder(w).Encode(entries)
+		case r.URL.Path == "/api/v1/auth/callback" && r.Method == http.MethodPost:
+			var body struct {
+				Provider string `json:"provider"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			s.mu.Lock()
+			s.exchanged = append(s.exchanged, body.Provider)
+			s.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"user":    map[string]any{"id": "user-123", "username": "alice", "email": "alice@example.com"},
+				"api_key": map[string]any{"key": "ak_new_secret", "key_id": "new"},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+// exchangedProviders returns the provider named by each code exchange.
+func (s *providerChoiceServer) exchangedProviders() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.exchanged...)
+}
+
+// recordLoginBrowser stubs the browser as stubLoginBrowser does and also
+// returns the URLs it was opened with.
+func recordLoginBrowser(t *testing.T) func() []string {
+	t.Helper()
+	stubLoginBrowser(t) // restores the real opener when the test ends
+	complete := loginBrowserOpener
+	var mu sync.Mutex
+	var opened []string
+	loginBrowserOpener = func(authURL string) error {
+		mu.Lock()
+		opened = append(opened, authURL)
+		mu.Unlock()
+		return complete(authURL)
+	}
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), opened...)
+	}
+}
+
+// TestLogin_ChoosesTheProvider verifies which provider a browser login goes
+// through: the one --provider names; without the flag the server's only
+// provider, whatever its name, and github when several are listed.
+func TestLogin_ChoosesTheProvider(t *testing.T) {
+	tests := []struct {
+		name   string
+		listed []string
+		flag   string
+		want   string
+	}{
+		{"the only provider", []string{"keycloak"}, "", "keycloak"},
+		{"the only provider is google", []string{"google"}, "", "google"},
+		{"the only provider is github", []string{"github"}, "", "github"},
+		{"github among two", []string{"github", "keycloak"}, "", "github"},
+		{"github among three", []string{"keycloak", "github", "google"}, "", "github"},
+		{"the flag wins over github", []string{"github", "keycloak"}, "keycloak", "keycloak"},
+		{"the flag names the only provider", []string{"keycloak"}, "keycloak", "keycloak"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configDir := setupCATestEnv(t)
+			opened := recordLoginBrowser(t)
+			srv := newProviderChoiceServer(t, tt.listed)
+
+			args := []string{"login", "--endpoint-url", srv.URL}
+			if tt.flag != "" {
+				args = append(args, "--provider", tt.flag)
+			}
+			_, _, err := runCLITree(t, nil, args...)
+			if err != nil {
+				t.Fatalf("login error = %v, want nil", err)
+			}
+
+			if got := srv.exchangedProviders(); len(got) != 1 || got[0] != tt.want {
+				t.Errorf("code exchanges named %q, want one for %q", got, tt.want)
+			}
+			wantURL := "https://idp.example.com/" + tt.want + "/authorize?"
+			if got := opened(); len(got) != 1 || !strings.HasPrefix(got[0], wantURL) {
+				t.Errorf("browser opened with %q, want one URL starting with %q", got, wantURL)
+			}
+			stored, err := os.ReadFile(filepath.Join(configDir, "config.toml"))
+			if err != nil {
+				t.Fatalf("read config.toml: %v", err)
+			}
+			if !strings.Contains(string(stored), `"ak_new_secret"`) {
+				t.Errorf("config.toml does not hold the new key:\n%s", stored)
+			}
+		})
+	}
+}
+
+// TestLogin_FailsWithoutAProviderToChoose verifies the logins that end
+// before the browser is opened: several providers and none of them github
+// without --provider, no provider at all, and a --provider that is not
+// listed. Each fails with exit code 2 and its message, exchanges no code
+// and leaves config.toml as it was.
+func TestLogin_FailsWithoutAProviderToChoose(t *testing.T) {
+	tests := []struct {
+		name    string
+		listed  []string
+		flag    string
+		message string
+	}{
+		{"two providers, none github", []string{"keycloak", "google"}, "", "--provider is required: google, keycloak"},
+		{"three providers, sorted", []string{"zeta", "alpha", "mid"}, "", "--provider is required: alpha, mid, zeta"},
+		{"no provider listed", []string{}, "", "provider 'github' not found"},
+		{"the flag names github, not listed", []string{"keycloak"}, "github", "provider 'github' not found"},
+		{"the flag names a provider not listed", []string{"github", "keycloak"}, "gitlab", "provider 'gitlab' not found"},
+	}
+
+	const known = "endpoint_url = \"http://old.example.com\"\napi_key = \"old-key\"\nuser_id = \"old-user\"\nca_file = \"\"\n"
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configDir := setupCATestEnv(t)
+			writeTestFile(t, configDir, "config.toml", []byte(known))
+			opened := recordLoginBrowser(t)
+			srv := newProviderChoiceServer(t, tt.listed)
+
+			args := []string{"login", "--endpoint-url", srv.URL}
+			if tt.flag != "" {
+				args = append(args, "--provider", tt.flag)
+			}
+			_, _, err := runCLITree(t, nil, args...)
+
+			if err == nil {
+				t.Fatal("login error = nil, want the login refused")
+			}
+			if got := ExitCode(err); got != 2 {
+				t.Errorf("exit code = %d, want 2", got)
+			}
+			if err.Error() != tt.message {
+				t.Errorf("message = %q, want %q", err.Error(), tt.message)
+			}
+			if got := opened(); len(got) != 0 {
+				t.Errorf("browser opened with %q, want it left closed", got)
+			}
+			if got := srv.exchangedProviders(); len(got) != 0 {
+				t.Errorf("code exchanges named %q, want none", got)
+			}
+			stored, readErr := os.ReadFile(filepath.Join(configDir, "config.toml"))
+			if readErr != nil {
+				t.Fatalf("read config.toml: %v", readErr)
+			}
+			if string(stored) != known {
+				t.Errorf("config.toml changed:\n%s", stored)
+			}
+		})
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -97,6 +98,48 @@ type loginAPIKey struct {
 // is a variable so that tests of the command can stand in for the browser.
 var loginBrowserOpener = openBrowser
 
+// defaultProvider is the provider a login without --provider goes through
+// when the server lists several.
+const defaultProvider = "github"
+
+// chooseProvider picks the provider of a browser login among the ones the
+// server lists: the requested one when --provider names it; else the only
+// provider when exactly one is listed, whatever its name; else github when
+// it is listed. With several providers and no github among them the caller
+// has to name one.
+func chooseProvider(requested string, providers []*oauthProvider) (*oauthProvider, error) {
+	listed := make(map[string]*oauthProvider, len(providers))
+	names := make([]string, 0, len(providers))
+	for _, p := range providers {
+		if p == nil || p.AuthorizeURL == "" {
+			continue
+		}
+		if _, seen := listed[p.Name]; seen {
+			continue
+		}
+		names = append(names, p.Name)
+		listed[p.Name] = p
+	}
+
+	if requested != "" {
+		if p, ok := listed[requested]; ok {
+			return p, nil
+		}
+		return nil, fmt.Errorf("provider '%s' not found", requested)
+	}
+	if len(names) == 1 {
+		return listed[names[0]], nil
+	}
+	if p, ok := listed[defaultProvider]; ok {
+		return p, nil
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("provider '%s' not found", defaultProvider)
+	}
+	sort.Strings(names)
+	return nil, fmt.Errorf("--provider is required: %s", strings.Join(names, ", "))
+}
+
 // apiMountPoint is the default SDK API mount point.
 const apiMountPoint = "/api/v1"
 
@@ -152,7 +195,7 @@ func NewLoginCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&provider, "provider", "github", "OAuth provider name")
+	cmd.Flags().StringVar(&provider, "provider", "", "OAuth provider name (default: the server's only provider, or github when the server lists several)")
 	cmd.Flags().IntVar(&expires, "expires", 90, "Credential expiry in days (0, 30, 60, or 90)")
 	cmd.Flags().StringVar(&apiKey, "api-key", "", "API key for non-interactive authentication (use '-' to read from stdin)")
 
@@ -241,17 +284,14 @@ func runLogin(ctx context.Context, timeout time.Duration, opts loginOpts) error 
 		return fmt.Errorf("failed to decode providers response: %w", err)
 	}
 
-	// Find requested provider in the list.
-	var authorizeURL string
-	for _, p := range providers {
-		if p.Name == opts.provider {
-			authorizeURL = p.AuthorizeURL
-			break
-		}
+	// Choose the provider among the listed ones. A failure ends the login
+	// here: no browser is opened and nothing is stored.
+	provider, err := chooseProvider(opts.provider, providers)
+	if err != nil {
+		return err
 	}
-	if authorizeURL == "" {
-		return fmt.Errorf("provider '%s' not found", opts.provider)
-	}
+	opts.provider = provider.Name
+	authorizeURL := provider.AuthorizeURL
 
 	// --- Step 2: Generate state and start callback server ---
 

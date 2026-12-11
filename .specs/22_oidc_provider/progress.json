@@ -3,7 +3,7 @@
   "spec_id": "22",
   "spec_name": "oidc_provider",
   "schema_version": 3,
-  "updated_at": "2026-12-11T09:00:44Z",
+  "updated_at": "2026-12-11T09:05:13Z",
   "tasks": [
     {
       "id": 1,
@@ -379,7 +379,89 @@
     },
     {
       "id": 4,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "REQ-4.1",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ChoosesTheProvider",
+              "failed": {
+                "at": "2026-12-11T09:02:13Z",
+                "tree": "330164f3f91b2522e1cab94331d59fdcc05876f3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:05:12Z",
+                "tree": "124a8d1c86a75b3275e73eb997506c518619eeb3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.2",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ChoosesTheProvider",
+              "failed": {
+                "at": "2026-12-11T09:02:13Z",
+                "tree": "330164f3f91b2522e1cab94331d59fdcc05876f3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:05:12Z",
+                "tree": "124a8d1c86a75b3275e73eb997506c518619eeb3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.3",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_ChoosesTheProvider",
+              "failed": {
+                "at": "2026-12-11T09:02:13Z",
+                "tree": "330164f3f91b2522e1cab94331d59fdcc05876f3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:05:12Z",
+                "tree": "124a8d1c86a75b3275e73eb997506c518619eeb3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.4",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_FailsWithoutAProviderToChoose",
+              "failed": {
+                "at": "2026-12-11T09:02:13Z",
+                "tree": "330164f3f91b2522e1cab94331d59fdcc05876f3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:05:12Z",
+                "tree": "124a8d1c86a75b3275e73eb997506c518619eeb3"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "REQ-4.5",
+          "tests": [
+            {
+              "test": "./internal/cli:TestLogin_FailsWithoutAProviderToChoose",
+              "failed": {
+                "at": "2026-12-11T09:02:13Z",
+                "tree": "330164f3f91b2522e1cab94331d59fdcc05876f3"
+              },
+              "passed": {
+                "at": "2026-12-11T09:05:12Z",
+                "tree": "124a8d1c86a75b3275e73eb997506c518619eeb3"
+              }
+            }
+          ]
+        }
+      ]
     },
     {
       "id": 5,
