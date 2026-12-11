@@ -3,7 +3,7 @@
   "spec_id": "22",
   "spec_name": "oidc_provider",
   "schema_version": 3,
-  "updated_at": "2026-12-11T09:05:13Z",
+  "updated_at": "2026-12-11T09:07:45Z",
   "tasks": [
     {
       "id": 1,
@@ -465,7 +465,35 @@
     },
     {
       "id": 5,
-      "state": "pending"
+      "state": "done",
+      "evidence": [
+        {
+          "covers": "PATH-1",
+          "no_red": "the smoke check runs the path through components that tasks 1 to 4 already delivered; it adds no behaviour, so it passes on its first run and proves that the pieces work together",
+          "tests": [
+            {
+              "test": "./internal/cli:TestSmoke_LoginThroughAnOpenIDConnectProvider",
+              "passed": {
+                "at": "2026-12-11T09:07:44Z",
+                "tree": "d5bfe1bd504aa5eb5966698a4a607af9476687ab"
+              }
+            }
+          ]
+        },
+        {
+          "covers": "PATH-2",
+          "no_red": "the smoke check runs the path through components that tasks 2 and 3 already delivered; it adds no behaviour, so it passes on its first run and proves that the pieces work together",
+          "tests": [
+            {
+              "test": "./internal/oauth:TestSmoke_ProviderDownAtStartAndBack",
+              "passed": {
+                "at": "2026-12-11T09:07:44Z",
+                "tree": "d5bfe1bd504aa5eb5966698a4a607af9476687ab"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

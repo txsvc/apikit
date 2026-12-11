@@ -575,3 +575,88 @@ func TestSmoke_ServerStartupConfigRegistration(t *testing.T) {
 
 	// --- No startup error (implicit: no t.Fatal above) ---
 }
+
+// TestSmoke_ProviderDownAtStartAndBack runs the life of a server whose
+// OpenID Connect provider does not answer when it starts: the registry is
+// built all the same, the other provider is served, the login through the
+// missing one is refused with 503, and once the provider is back and 30 s
+// have passed, the next request for the list reads its discovery document
+// and a person logs in through it.
+func TestSmoke_ProviderDownAtStartAndBack(t *testing.T) {
+	// The provider answers 500 to everything until it is switched on.
+	idp := newFakeIdP(t)
+	idp.setDiscovery(http.StatusInternalServerError, "")
+	idp.setToken(http.StatusInternalServerError, `{}`)
+	idp.setUserinfo(http.StatusInternalServerError, `{}`)
+
+	clock := newTestClock()
+	log := &capturedLog{}
+	registry, err := oauth.BuildRegistryFromConfig(
+		[]oauth.ProviderConfig{githubEntry, idp.issuerEntry()},
+		oidcTestClient(), oauth.WithLogger(log), oauth.WithClock(clock.Now),
+	)
+	if err != nil {
+		t.Fatalf("BuildRegistryFromConfig error = %v, want nil", err)
+	}
+	database := openTestDB(t)
+	e := mountRegistry(registry, database)
+
+	// While the provider is down.
+	if warnings := log.seen(); len(warnings) != 1 || !strings.Contains(warnings[0], "sso") {
+		t.Errorf("warnings = %q, want one that names sso", warnings)
+	}
+	names, _, cacheControl := listProviders(t, e)
+	if len(names) != 1 || names[0] != "github" {
+		t.Errorf("while down: listed providers = %v, want [github]", names)
+	}
+	if cacheControl != "no-store" {
+		t.Errorf("while down: Cache-Control = %q, want no-store", cacheControl)
+	}
+	rec := postCallbackJSON(e, oidcCallbackBody)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("while down: callback status = %d, want 503 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if resp := parseIntegrationError(t, rec.Body.String()); resp.Error.Message != "provider unavailable: sso" {
+		t.Errorf("while down: message = %q, want %q", resp.Error.Message, "provider unavailable: sso")
+	}
+	if n := countRows(t, database, "users"); n != 0 {
+		t.Errorf("while down: users = %d, want 0", n)
+	}
+
+	// The provider comes back, and 30 s pass.
+	idp.setDiscovery(http.StatusOK, "")
+	idp.setToken(http.StatusOK, `{"access_token":"at-1","token_type":"Bearer"}`)
+	idp.setUserinfo(http.StatusOK, `{"sub":"sub-1","email":"ada@example.com","email_verified":true,"preferred_username":"ada"}`)
+	clock.at(31 * time.Second)
+
+	names, _, cacheControl = listProviders(t, e)
+	if len(names) != 2 || names[0] != "github" || names[1] != "sso" {
+		t.Errorf("after it is back: listed providers = %v, want [github sso]", names)
+	}
+	if cacheControl != "public, max-age=300" {
+		t.Errorf("after it is back: Cache-Control = %q, want public, max-age=300", cacheControl)
+	}
+
+	rec = postCallbackJSON(e, oidcCallbackBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("after it is back: callback status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var resp oidcCallbackResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("parse callback answer: %v", err)
+	}
+	if resp.User.Provider != "sso" || resp.User.ProviderID != "sub-1" || resp.User.Username != "ada" {
+		t.Errorf("user = %+v, want provider sso, provider_id sub-1, username ada", resp.User)
+	}
+	var provider string
+	if err := database.SqlDB.QueryRow(`SELECT provider FROM users`).Scan(&provider); err != nil {
+		t.Fatalf("read the user: %v", err)
+	}
+	if provider != "sso" || countRows(t, database, "users") != 1 {
+		t.Errorf("users table: provider %q in %d rows, want sso in 1", provider, countRows(t, database, "users"))
+	}
+
+	if n := len(idp.seenDiscoveryPaths()); n != 2 {
+		t.Errorf("the discovery document was requested %d times, want 2", n)
+	}
+}
