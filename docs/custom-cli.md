@@ -25,6 +25,13 @@ environment variables, config file, error) and injects an authenticated
 client with `CLIClientFromCmd` and make API calls — no manual credential
 handling needed.
 
+The same step resolves the CA file setting (`--ca-file`, `<PREFIX>_CA_FILE`,
+`ca_file` in `config.toml`; see [cli.md](cli.md#trusting-a-private-certificate-authority)).
+When one is set and the endpoint is an `https://` one, the client from
+`CLIClientFromCmd` trusts the CAs of that file in addition to the system's,
+so your commands reach a server behind a private CA with no code of their
+own.
+
 ## Quick Start
 
 ```go
@@ -80,6 +87,16 @@ client, err := apikit.CLIClientFromCmd(cmd)
 // Direct construction (for standalone scripts or testing):
 client := apikit.NewCLIClient("https://api.example.com", "ak_key_secret")
 ```
+
+Only the client from `CLIClientFromCmd` carries the CA file setting. A client
+built with `NewCLIClient` verifies a server's certificate against the system's
+certificate authorities alone.
+
+When the server's certificate fails verification, `DoRequest` and
+`DoRequestRaw` return a `*CLIError` with code 2 and the message
+`server certificate is not trusted: <endpoint_url>: <reason>`; the request
+and its credential are not sent. A CA file that cannot be used fails the
+command before your `RunE` runs.
 
 #### DoRequest
 

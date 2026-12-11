@@ -42,6 +42,7 @@ These persistent flags are available on every subcommand:
 | `--endpoint-url` | string | `""` | Server endpoint URL |
 | `--user-id` | string | `""` | Authenticated user UUID |
 | `--api-key` | string | `""` | API key for authentication |
+| `--ca-file` | string | `""` | PEM file of CA certificates to trust in addition to the system's (see [Trusting a private certificate authority](#trusting-a-private-certificate-authority)) |
 | `--json` | bool | `false` | Output help in JSON format (for agent/LLM discovery) |
 
 Flags override environment variables, which override config file values.
@@ -71,7 +72,11 @@ directory instead of `$HOME/.<prefix>/`.
 endpoint_url = "https://api.example.com"
 user_id = "550e8400-e29b-41d4-a716-446655440000"
 api_key = "ak_AbCdEfGh_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+ca_file = "/etc/fleet/ca.pem"
 ```
+
+`ca_file` is optional: an empty value, or a file without the key, means no CA
+file.
 
 The config directory is created with mode `0700` and the config file with
 mode `0600`. The `akc login` command writes this file automatically.
@@ -91,6 +96,55 @@ Required fields: `endpoint_url`, `api_key`. Optional: `user_id`.
 Legacy bare environment variables (`ENDPOINT_URL`, `API_KEY`, `USER_ID`) are
 supported for backward compatibility. Prefixed variables take precedence
 over bare variables when both are set.
+
+### Trusting a private certificate authority
+
+A server whose certificate is signed by a private certificate authority (CA)
+is reached by naming a PEM file with one or more CA certificates. The setting
+is optional and is resolved in this order (highest to lowest):
+
+1. **CLI flag** -- `--ca-file <path>`, when given and non-empty
+2. **Environment variable** -- `<PREFIX>_CA_FILE` (such as `AK_CA_FILE`)
+3. **Config file** -- `ca_file` in `config.toml`
+
+Unlike the three credential fields, it has no unprefixed variable: `CA_FILE`
+is never read.
+
+When a CA file is set and the endpoint URL begins with `https://`, every
+request the CLI sends accepts a server certificate signed by a CA in the file
+as well as one signed by a CA the system trusts. This covers `login`,
+`version`, the admin commands and the commands a project adds with
+`CLIClientFromCmd` (see [custom-cli.md](custom-cli.md)). The file adds to the
+system's authorities; it never replaces them. There is no way to switch
+certificate verification off.
+
+When the endpoint URL begins with `http://`, the setting is ignored and the
+file is not opened, so a path that names no file is no error there. When no
+CA file is set, nothing changes: the system's authorities alone are used.
+
+`akc login` stores the CA file it was given, from the flag or the environment
+variable, as an absolute path in `ca_file`, so that later commands find it
+from any working directory. With no CA file it stores `ca_file = ""`.
+
+```
+akc login --api-key - --endpoint-url https://fleet.internal --ca-file ca.pem
+akc user show        # from any directory; ca_file comes from config.toml
+```
+
+**Failures.** Each ends the command with exit code 2:
+
+| Condition | Message | What is sent |
+|-----------|---------|--------------|
+| The CA file does not exist, is a directory or cannot be read | `cannot read CA file <path>: <reason>` | Nothing; no connection is opened |
+| The CA file holds no PEM certificate | `CA file <path> contains no PEM certificate` | Nothing; no connection is opened |
+| The server's certificate fails verification: unknown authority, expired, or a name that does not match | `server certificate is not trusted: <endpoint_url>: <reason>` | The TLS handshake only; the request and its credential are not sent |
+
+The third message is given whether or not a CA file is set. A failed `login`
+does not open the browser and leaves `config.toml` as it was.
+
+`akc version` treats all three as it treats a server it cannot reach: it
+prints the CLI's own version without `server_version`, writes
+`warning: could not reach server: <message>` to stderr and exits 0.
 
 ### Config initialization
 
@@ -168,8 +222,9 @@ akc version
 
 If an endpoint URL is available (from flag, environment, or config), the
 command fetches `GET /version` from the server with a 5-second timeout.
-When the server is unreachable, a warning is printed to stderr and the
-`server_version` field is omitted.
+When the server is unreachable, the CA file cannot be used, or the server's
+certificate is not trusted, a warning is printed to stderr and the
+`server_version` field is omitted; the exit code stays 0.
 
 **Example output:**
 
@@ -223,13 +278,17 @@ akc login [--provider <name>] [--expires <days>] [--api-key <key>] --endpoint-ur
   4. Opens the authorization URL in the default browser
   5. Waits up to 120 seconds for the OAuth callback
   6. Exchanges the authorization code for credentials
-  7. Saves `endpoint_url`, `user_id`, and `api_key` to `config.toml`
+  7. Saves `endpoint_url`, `user_id`, `api_key`, and `ca_file` to `config.toml`
 
 - **Non-interactive API key flow (when `--api-key` is provided):**
   1. Reads API key from flag value or from standard input if `--api-key -`
   2. Validates the key against `GET /api/v1/user` on the server
-  3. Saves `endpoint_url`, `user_id`, and `api_key` to `config.toml`
+  3. Saves `endpoint_url`, `user_id`, `api_key`, and `ca_file` to `config.toml`
   4. Skips browser launch, OAuth provider discovery, and callback server entirely
+
+`ca_file` is the absolute path of the CA file the login ran with (`--ca-file`
+or `<PREFIX>_CA_FILE`), or empty when there was none. See
+[Trusting a private certificate authority](#trusting-a-private-certificate-authority).
 
 **stdout:** User profile JSON
 
